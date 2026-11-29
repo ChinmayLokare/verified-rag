@@ -5,6 +5,7 @@ description = "Agentic RAG where every number and claim is traced to its source,
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastembed==0.9.1",
     "httpx>=0.28,<1",
     "langchain-core==1.8.4",
     "langchain-ollama==1.2.0",

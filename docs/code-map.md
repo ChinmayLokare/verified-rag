@@ -2,7 +2,7 @@
 
 How the code fits together: packages, classes, functions, and the calls between them. This file is updated in the same change as the code it describes (rule in [CLAUDE.md](../CLAUDE.md)). For *why* things are designed this way, see [design.md](design.md).
 
-**Last updated:** M2 (agent and verifier).
+**Last updated:** M3 (text path).
 
 ## Legend
 
@@ -34,17 +34,19 @@ flowchart TD
 
     cli["cli<br/>vrag command"]:::built
     config["config<br/>Settings"]:::built
-    refs["refs<br/>f_12, calc_3"]:::built
+    refs["refs<br/>f_12, calc_3, chunk_88"]:::built
     store["store<br/>migrate, db, templates"]:::built
-    ingest["ingest<br/>periods, normalize, pipeline"]:::built
+    ingest["ingest<br/>periods, normalize, pipeline,<br/>text_pipeline"]:::built
     packs["packs<br/>interface, loader"]:::built
     tools["tools<br/>resolve, calculator, calculate"]:::built
-    finance["packs/finance<br/>EDGAR connector, concepts"]:::built
+    finance["packs/finance<br/>EDGAR connector, concepts,<br/>10-K sections"]:::built
+    text["text<br/>html, chunk, models, search"]:::built
 
-    agent["agent<br/>graph, tools, guard, ask"]:::built
+    agent["agent<br/>graph, tools, guard, judge, ask"]:::built
     verify["verify<br/>numbers, verifier, evidence"]:::built
-    evals["evals/harness<br/>smoke eval"]:::built
+    evals["evals/harness<br/>smoke, retrieval, text evals"]:::built
     ollama[("Ollama (local model)")]:::ext
+    fastembed[("fastembed / ONNX<br/>embedder + reranker (local)")]:::ext
     obs["observability<br/>LangSmith tracing (M2, pending key)"]:::planned
     api["api<br/>FastAPI (M6)"]:::planned
     mcp["mcp<br/>MCP server (M6)"]:::planned
@@ -75,6 +77,12 @@ flowchart TD
     verify --> tools
     evals --> agent
     evals --> verify
+    evals --> text
+    ingest --> text
+    text --> store
+    text --> fastembed
+    agent --> text
+    cli --> text
     agent -.-> obs
     api -.-> agent
     mcp -.-> api
@@ -109,6 +117,28 @@ classDiagram
         +entities: tuple~EntityConfig~
         +concepts: tuple~ConceptSpec~
         +units: dict
+        +text: TextSpec or None
+    }
+    class TextSpec {
+        <<pydantic>>
+        +parser_version: str
+        +document_types: tuple
+        +documents_per_entity: int
+        +sections: tuple~SectionSpec~
+        +noise: tuple  regexes
+    }
+    class SectionSpec {
+        <<pydantic>>
+        +name: str  e.g. item_7
+        +title: str
+        +heading: str  regex
+        +aliases: tuple
+        +index: bool
+        +tables: bool
+    }
+    class TextConnector {
+        <<protocol>>
+        +fetch_document(TextDocumentRef) bytes
     }
     class ConceptSpec {
         <<pydantic>>
@@ -151,6 +181,7 @@ classDiagram
     class EdgarConnector {
         <<pack>>
         +fetch_entity(entity, wanted_tags) EntityBatch
+        +fetch_document(doc) bytes  own filing folder only, cached
         -_get(url) bytes  rate limit + retry
         -_cached(relative, url) Any
         -_cik(ref) int
@@ -223,7 +254,10 @@ classDiagram
     Pack *-- PackSpec
     PackSpec *-- ConceptSpec
     PackSpec *-- EntityConfig
+    PackSpec *-- TextSpec
+    TextSpec *-- SectionSpec
     EdgarConnector ..|> Connector
+    EdgarConnector ..|> TextConnector
     EdgarConnector --> EdgarSettings
     EdgarConnector --> PackContext
     Connector ..> EntityBatch : returns
@@ -265,6 +299,26 @@ classDiagram
         +calculations_by_id(conn, ids, limits) dict
         +list_entities(conn, pack_id, limits) list
         +list_concept_aliases(conn, pack_id, limits) list
+        +text_search(conn, TextSearchParams, limits) list~ChunkRow~
+        +chunks_by_id(conn, ids, limits) dict
+    }
+    class TextSearchParams {
+        <<pydantic>>
+        +entity_id, query, embedding
+        +fiscal_year, sections
+        +mode: hybrid, keyword, vector
+        keyword + vector ranks fused by RRF in SQL
+    }
+    class ChunkRow {
+        <<dataclass>>
+        +chunk_id: int
+        +entity_name: str
+        +fiscal_year: int
+        +section, section_title
+        +text: str
+        +context_header: str
+        +score: float
+        +ref() str  chunk_N
     }
     class TemplateParams {
         <<pydantic>>
@@ -335,9 +389,13 @@ classDiagram
         +parse_ref(text) Ref
         +fact_ref(id) str
         +calc_ref(id) str
+        +chunk_ref(id) str
     }
 
     templates --> db : read_only()
+    templates --> TextSearchParams
+    templates ..> ChunkRow : returns
+    ChunkRow --> refs : ref()
     db --> QueryLimits
     templates --> TemplateParams
     templates ..> QueryResult : returns
@@ -352,7 +410,117 @@ classDiagram
     calculator ..> CalculationError : raises
 ```
 
-### 2c. Agent and verifier (M2)
+### 2b+. Text path (M3): parse, chunk, embed, search
+
+`text/` and `ingest/text_pipeline.py` have no LangChain or LangGraph imports. Finance knowledge (which sections a 10-K has, which to skip) comes from the pack's `TextSpec`.
+
+```mermaid
+classDiagram
+    direction LR
+
+    class html {
+        <<module>>
+        +parse_html(raw) list~Block~
+        +decode_html(raw) str  declared, utf-8, cp1252
+        +to_markdown(rows) str
+        +clean(text) str
+        -_BlockParser  stdlib HTMLParser
+    }
+    class Block {
+        <<dataclass>>
+        +kind: text or table
+        +text: str
+        +rows: tuple
+    }
+    class chunk {
+        <<module>>
+        +assign_sections(blocks, spec) list~SectionedBlock~
+        +chunk_document(blocks, spec, table_prefix) list~ChunkDraft~
+    }
+    class ChunkDraft {
+        <<dataclass>>
+        +ordinal: int
+        +section, section_title
+        +table_id: str
+        +text: str
+    }
+    class models {
+        <<module>>
+        EMBEDDING_DIM = 384
+    }
+    class Embedder {
+        <<protocol>>
+        +name
+        +embed_documents(texts) list
+        +embed_query(text) list
+    }
+    class Reranker {
+        <<protocol>>
+        +name
+        +score(query, texts) list~float~
+    }
+    class FastEmbedder {
+        bge-small-en-v1.5 via fastembed
+    }
+    class FastReranker {
+        ms-marco-MiniLM-L-6-v2 cross-encoder
+    }
+    class search {
+        <<module>>
+        +search_passages(conn, embedder, reranker, ..., extra_queries, rerank_query) list~ChunkRow~
+        one template run per query, pools merged, reranked once
+    }
+    class SearchConfig {
+        <<dataclass>>
+        +candidates: 20
+        +rerank_pool: 20
+        +top_k: 4
+    }
+    class text_pipeline {
+        <<module>>
+        +ingest_text(conn, pack, ctx, embedder, entities, progress) TextIngestReport
+        +context_header(row, fiscal_year, section_title) str
+        +text_parser_version(spec) str
+        -_one(...)  fetch, hash, skip if unchanged
+        -_write(...)  one transaction, COPY chunks
+    }
+    class TextIngestReport {
+        <<dataclass>>
+        +results: list~DocumentTextResult~
+        +ok: bool
+    }
+
+    html ..> Block : returns
+    chunk --> html : Block
+    chunk ..> ChunkDraft : returns
+    chunk --> TextSpec : sections, noise
+    FastEmbedder ..|> Embedder
+    FastReranker ..|> Reranker
+    search --> Embedder : embed_query()
+    search --> templates : text_search()
+    search --> Reranker : score()
+    search --> SearchConfig
+    text_pipeline --> TextConnector : fetch_document()
+    text_pipeline --> html : parse_html()
+    text_pipeline --> chunk : chunk_document()
+    text_pipeline --> Embedder : embed_documents()
+    text_pipeline ..> TextIngestReport : returns
+
+    class templates {
+        <<module>>
+        see 2b
+    }
+    class TextSpec {
+        <<pydantic>>
+        see 2a
+    }
+    class TextConnector {
+        <<protocol>>
+        see 2a
+    }
+```
+
+### 2c. Agent and verifier (M2, extended in M3)
 
 Nodes in `graph.py` are thin; the guard, tools, verifier and evidence loader are plain modules. `verify/` has no LangChain or LangGraph imports.
 
@@ -362,7 +530,20 @@ classDiagram
 
     class ask {
         <<module>>
-        +ask(question, settings, pack_id, model, conn, progress) Outcome
+        +ask(question, settings, pack_id, model, conn, progress, text, judge) Outcome
+        +text_tools(settings, sections) TextTools
+    }
+    class judge {
+        <<module>>
+        ModelSupportJudge(model)  structured output
+        __call__(claim, passage) SupportVerdict
+    }
+    class TextTools {
+        <<dataclass>>
+        +sections: tuple~SectionSpec~
+        +load_models()  lazy: embedder, reranker
+        +config: SearchConfig
+        +section_names(phrase) list or None
     }
     class graph {
         <<module>>
@@ -381,6 +562,8 @@ classDiagram
         +load_evidence: callable
         +max_model_calls, timeout_s, max_cost_usd, max_retries
         +progress: callable
+        +judge: SupportJudge
+        +accept_partial: bool
     }
     class AgentState {
         <<TypedDict>>
@@ -401,6 +584,7 @@ classDiagram
     class guard {
         <<module>>
         +check_question(question) reason or None
+        +question_kind(question) figure, reason or mixed
     }
     class prompts {
         <<module>>
@@ -414,6 +598,7 @@ classDiagram
         +run(name, args) ToolOutcome
         -_entity(name) entity_id  via resolve_entity + unambiguous
         -_concept(phrase) concept_id  via resolve_concept + unambiguous
+        -_search_text(args) ToolOutcome  chunk_ refs
     }
     class TOOL_SCHEMAS {
         <<pydantic>>
@@ -421,16 +606,39 @@ classDiagram
         fact_time_series
         compare_entities
         calculate
+        search_text  company, query, fiscal_year, section
         submit_answer
+        TOOLS_BY_KIND: figure, reason, mixed
     }
     class verifier {
         <<module>>
-        +verify(draft, evidence, seen_refs) VerificationResult
+        +verify(draft, evidence, seen_refs, judge, accept_partial) VerificationResult
+        +claim_kind(claim) numeric or textual
+        +quote_in(quote, passage) bool
+        +normalize_quote(text) str
+        +grounding_problem(claim, passage, names) str or None
+        +proper_terms(text) list
     }
     class DraftAnswer {
         <<pydantic>>
         +answer_text: str
-        +claims: list~Claim~
+        +claims: list~Claim~  text, type, evidence, quote
+    }
+    class Passage {
+        <<dataclass>>
+        +ref: chunk_N
+        +text: str
+        +years, entity_names, description
+    }
+    class SupportJudge {
+        <<protocol>>
+        +__call__(claim, passage) SupportVerdict
+    }
+    class SupportVerdict {
+        <<dataclass>>
+        +label: supported, partial, unsupported
+        +quote: str
+        +reason: str
     }
     class numbers {
         <<module>>
@@ -439,8 +647,8 @@ classDiagram
     }
     class evidence {
         <<module>>
-        +load_evidence(conn, refs, limits) dict~Evidence~
-        recomputes calculations
+        +load_evidence(conn, refs, limits) dict~Evidence or Passage~
+        recomputes calculations, loads passages
     }
     class ChatOllama {
         <<external>>
@@ -461,7 +669,20 @@ classDiagram
     AgentTools --> resolve_calculate_templates : see 2b
     verifier --> numbers
     verifier --> DraftAnswer
+    verifier --> Passage
+    verifier --> SupportJudge : textual claims
+    SupportJudge ..> SupportVerdict : returns
+    judge ..|> SupportJudge
+    ask --> judge
+    ask --> TextTools
+    AgentTools --> TextTools : search_text
+    TextTools --> search_module : search_passages()
     models ..> ChatOllama : builds
+
+    class search_module {
+        <<module>>
+        text.search, see 2b+
+    }
 
     class resolve_calculate_templates {
         <<module>>
@@ -480,7 +701,10 @@ classDiagram
         +main(argv) int
         -_migrate(settings, status)
         -_ingest(settings, args)
+        -_ingest_text(settings, args)  ingest-text [--dry-run]
         -_query(conn, settings, args)
+        -_search(conn, settings, args, limits)  search
+        -_print_passage(row, full)
         -_ask(settings, question, pack)  live progress
         -_pick_entity(...) EntityCandidate
         -_pick_concept(...) ConceptCandidate
@@ -502,6 +726,9 @@ classDiagram
         +query_max_rows: int
         +llm_provider, llm_model, llm_num_ctx
         +agent_max_model_calls, agent_timeout_s
+        +embedding_model, reranker_model, model_cache_dir
+        +search_candidates, search_rerank_pool, search_top_k
+        +verify_text_judge
     }
     class migrate {
         <<module>>
@@ -524,8 +751,10 @@ classDiagram
     cli --> config : get_settings()
     cli --> migrate : migrate command
     cli --> pipeline : ingest command
+    cli --> text_pipeline : ingest-text command
+    cli --> search : search command
     cli --> loader : load_pack()
-    cli --> templates : lookup, series, compare, source
+    cli --> templates : lookup, series, compare, source (f_ or chunk_)
     cli --> resolve : resolve-entity, resolve-concept
     cli --> calculate : calc command
     cli --> ask_module : ask command
@@ -558,6 +787,14 @@ classDiagram
     class calculate {
         <<module>>
         see 2b
+    }
+    class text_pipeline {
+        <<module>>
+        see 2b+
+    }
+    class search {
+        <<module>>
+        see 2b+
     }
 ```
 
@@ -665,6 +902,70 @@ sequenceDiagram
     end
 ```
 
+### `vrag ingest-text` (M3)
+
+```mermaid
+sequenceDiagram
+    actor Dev
+    participant CLI as cli._ingest_text
+    participant P as ingest.text_pipeline
+    participant DB as Postgres
+    participant C as EdgarConnector
+    participant H as text.html + text.chunk
+    participant E as FastEmbedder
+
+    Dev->>CLI: vrag ingest-text [NKE ...] [--offline] [--dry-run]
+    CLI->>P: ingest_text(conn, pack, ctx, embedder or None)
+    P->>DB: newest N text documents per entity (from the facts path)
+    loop each document
+        P->>C: fetch_document(ref): own SEC folder only, cached
+        P->>P: sha256 of raw HTML
+        alt hash, parser version and model unchanged
+            P-->>CLI: unchanged
+        else
+            P->>H: parse_html, then chunk_document with the pack's sections
+            P->>E: embed_documents(context header + text)
+            P->>DB: one transaction: delete old chunks, COPY new, document_texts indexed
+        end
+    end
+    CLI-->>Dev: per document status and chunk count, exit 1 if any failed
+```
+
+### `vrag ask` with a "why" question (M3)
+
+```mermaid
+sequenceDiagram
+    actor Dev
+    participant G as agent.graph
+    participant M as Ollama model
+    participant T as AgentTools
+    participant S as text.search
+    participant DB as Postgres (read-only)
+    participant V as verify.verifier
+    participant J as ModelSupportJudge
+
+    Dev->>G: "Why did Nike's revenue change in fiscal 2024?"
+    G->>G: guard: question_kind = reason, so only search_text + submit_answer
+    G->>M: messages + tool schemas
+    M-->>G: search_text(company, query, fiscal_year)
+    G->>T: run
+    T->>S: search_passages
+    S->>DB: per query (model's + user's question): keyword + vector ranks, RRF fusion
+    S->>S: reranker re-scores the merged pool against the user's question, keeps 4
+    T-->>G: DATA passages with chunk_ refs (seen_refs)
+    M-->>G: submit_answer(textual claims with quote)
+    G->>V: verify(draft, passages, seen_refs, judge)
+    V->>V: no amounts? years ok? names and key words in the passage (grounding)?
+    V->>J: does the passage support the claim?
+    J-->>V: label + quote, quote checked verbatim by code
+    V->>V: proper nouns in answer_text must be in a verified passage
+    alt all claims pass
+        G-->>Dev: answer, quotes, sources
+    else retry or refuse
+        G-->>Dev: refusal with the evidence found
+    end
+```
+
 ### `vrag migrate`
 
 ```mermaid
@@ -689,7 +990,7 @@ sequenceDiagram
 
 ## 4. Database schema
 
-From [0001_initial_schema.sql](../src/verified_rag/store/migrations/0001_initial_schema.sql) and [0002_facts_path.sql](../src/verified_rag/store/migrations/0002_facts_path.sql). Key columns only; the SQL files are the source of truth.
+From [0001_initial_schema.sql](../src/verified_rag/store/migrations/0001_initial_schema.sql), [0002_facts_path.sql](../src/verified_rag/store/migrations/0002_facts_path.sql) and [0003_text_path.sql](../src/verified_rag/store/migrations/0003_text_path.sql). Key columns only; the SQL files are the source of truth.
 
 ```mermaid
 erDiagram
@@ -697,6 +998,7 @@ erDiagram
     entities ||--o{ facts : "reported for"
     documents ||--o{ facts : contains
     documents ||--o{ chunks : "split into"
+    documents ||--o| document_texts : "text state"
     concepts ||--o{ facts : classifies
     concepts ||--o{ concept_aliases : "known as"
     requests ||--o{ calculations : produces
@@ -747,10 +1049,24 @@ erDiagram
     chunks {
         bigint chunk_id PK
         bigint document_id FK
-        text table_id "links to facts.table_id"
+        text section "pack section, e.g. item_7"
+        text section_title
+        int ordinal "position in the document"
+        text table_id "accession#tN for table chunks"
+        text context_header "entity, form, fiscal year, section"
         vector embedding "384 dims"
+        text embedding_model
         tsvector tsv "generated"
         boolean injection_flagged
+    }
+    document_texts {
+        bigint document_id PK, FK
+        int fiscal_year
+        text content_hash "sha256 of raw HTML"
+        text parser_version "core + pack"
+        text embedding_model
+        text status "pending, indexed, failed"
+        int chunk_count
     }
     requests {
         uuid request_id PK
@@ -773,7 +1089,7 @@ erDiagram
     }
 ```
 
-**Read-only access.** Role `vrag_reader` (no login) can only `SELECT` from the views `v_entities`, `v_concepts`, `v_concept_aliases`, `v_facts`, and `v_calculations`. `v_facts` joins entity, concept, and document names and hides documents not yet `indexed`. Query templates switch to this role with `SET LOCAL ROLE` inside a read-only transaction. In a hosted database, the app's login role must be granted membership: `GRANT vrag_reader TO <app_role>`.
+**Read-only access.** Role `vrag_reader` (no login) can only `SELECT` from the views `v_entities`, `v_concepts`, `v_concept_aliases`, `v_facts`, `v_calculations`, and `v_chunks`. `v_facts` joins entity, concept, and document names and hides documents not yet `indexed`. `v_chunks` joins entity and document metadata plus the document's fiscal year, and shows only chunks whose `document_texts.status` is `indexed`. Query templates switch to this role with `SET LOCAL ROLE` inside a read-only transaction. In a hosted database, the app's login role must be granted membership: `GRANT vrag_reader TO <app_role>`.
 
 ## Keeping this file current
 

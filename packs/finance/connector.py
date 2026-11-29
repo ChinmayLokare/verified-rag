@@ -31,6 +31,7 @@ from verified_rag.packs.interface import (
     EntityRecord,
     PackContext,
     SourceFact,
+    TextDocumentRef,
 )
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -41,6 +42,7 @@ _SUFFIX = re.compile(
     r"[,\s]+(inc|incorporated|corp|corporation|co|company|ltd|limited|plc)\.?$", re.IGNORECASE
 )
 _RETRY_STATUS = {429, 500, 502, 503, 504}
+_DOC_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.html?")
 
 
 class EdgarError(RuntimeError):
@@ -206,6 +208,29 @@ class EdgarConnector:
             documents=tuple(documents),
             facts=tuple(facts),
         )
+
+    def fetch_document(self, document: TextDocumentRef) -> bytes:
+        """The filing's primary HTML document, cached under ``<CIK>/<accession>/``."""
+        cik = int(document.entity_external_id)
+        folder = f"{ARCHIVES_URL}/{cik}/{document.external_id.replace('-', '')}/"
+        uri = document.source_uri
+        name = uri.removeprefix(folder)
+        # Only the filing's own folder on sec.gov: never fetch a URL just because it's stored.
+        if not uri.startswith(folder) or not _DOC_NAME.fullmatch(name):
+            raise EdgarError(f"not a primary filing document: {uri}")
+        path = self.ctx.raw_dir / document.entity_external_id / document.external_id / name
+        if path.is_file():
+            return path.read_bytes()
+        if self.ctx.offline:
+            raise EdgarError(f"offline and not cached: {path}")
+        raw = self._get(uri)
+        if b"<html" not in raw[:4096].lower():
+            raise EdgarError(f"{uri} is not an HTML document")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+        return raw
 
     def _facts(self, companyfacts: dict[str, Any], wanted: frozenset[str]) -> list[SourceFact]:
         out: list[SourceFact] = []

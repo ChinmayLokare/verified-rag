@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -41,6 +41,48 @@ class ConceptSpec(_Frozen):
     aliases: tuple[str, ...] = ()
 
 
+def _check_regex(pattern: str) -> None:
+    try:
+        re.compile(pattern)
+    except re.error as exc:  # pydantic reports ValueError, not re.error
+        raise ValueError(f"invalid regex {pattern!r}: {exc}") from exc
+
+
+class SectionSpec(_Frozen):
+    """A document section, found by a heading regex (matched case-insensitively)."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$", description="e.g. item_7")
+    title: str = Field(description="Shown to the model and in citations")
+    heading: str = Field(description="Regex for the heading block's text, anchored at start")
+    aliases: tuple[str, ...] = Field(default=(), description="Words the agent may use")
+    index: bool = True  # False: the section is recognized but not stored
+    tables: bool = True  # False: skip this section's tables (e.g. statements already in facts)
+
+    @model_validator(mode="after")
+    def _regex(self) -> "SectionSpec":
+        _check_regex(self.heading)
+        return self
+
+
+class TextSpec(_Frozen):
+    """How the text path reads this pack's documents (M3)."""
+
+    parser_version: str = Field(description="Bump when sectioning or chunking output changes")
+    document_types: tuple[str, ...]
+    documents_per_entity: int = Field(default=3, ge=1, le=50, description="Most recent first")
+    sections: tuple[SectionSpec, ...] = Field(description="In document order")
+    noise: tuple[str, ...] = Field(default=(), description="Regexes for lines to drop")
+
+    @model_validator(mode="after")
+    def _unique(self) -> "TextSpec":
+        names = [s.name for s in self.sections]
+        if len(names) != len(set(names)):
+            raise ValueError("section names must be unique")
+        for pattern in self.noise:
+            _check_regex(pattern)
+        return self
+
+
 class PackSpec(_Frozen):
     id: str = Field(pattern=PACK_ID.pattern)
     display_name: str
@@ -49,6 +91,7 @@ class PackSpec(_Frozen):
     entities: tuple[EntityConfig, ...]
     concepts: tuple[ConceptSpec, ...]
     units: dict[str, UnitSpec]
+    text: TextSpec | None = None  # None: this pack has no text path
 
     @model_validator(mode="after")
     def _consistent(self) -> "PackSpec":
@@ -118,6 +161,22 @@ class PackContext:
 class Connector(Protocol):
     def fetch_entity(self, entity: EntityConfig, wanted_tags: frozenset[str]) -> EntityBatch:
         """Fetch one entity's documents and the facts carrying any of ``wanted_tags``."""
+        ...
+
+
+@dataclass(frozen=True)
+class TextDocumentRef:
+    """A stored document whose text the connector should fetch."""
+
+    entity_external_id: str
+    external_id: str
+    source_uri: str
+
+
+@runtime_checkable
+class TextConnector(Protocol):
+    def fetch_document(self, document: TextDocumentRef) -> bytes:
+        """Return the document's raw bytes (for finance, the filing's primary HTML)."""
         ...
 
 

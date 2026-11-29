@@ -42,6 +42,18 @@ class Settings(BaseSettings):
     llm_input_usd_per_mtok: float = 0.0
     llm_output_usd_per_mtok: float = 0.0
 
+    # --- text path (M3, ADR-11): local CPU models through fastembed ---------------------------
+    embedding_model: str = "BAAI/bge-small-en-v1.5"  # 384 dimensions, matches the schema
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    model_cache_dir: Path = Field(
+        default=Path("data/models"), description="Downloaded embedding/reranker weights"
+    )
+    search_candidates: int = Field(default=20, ge=1, le=200, description="Per retriever")
+    search_rerank_pool: int = Field(default=20, ge=1, le=100, description="Fused, then reranked")
+    search_top_k: int = Field(default=4, ge=1, le=20, description="Passages shown to the model")
+    # Textual claims: a support check by the answer model after the verbatim-quote check.
+    verify_text_judge: bool = True
+
     # --- agent limits (design.md 8.2) ----------------------------------------------------------
     agent_max_model_calls: int = Field(default=12, ge=2, le=50)
     agent_timeout_s: float = Field(default=300.0, gt=0)

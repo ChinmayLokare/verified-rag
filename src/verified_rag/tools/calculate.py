@@ -50,6 +50,8 @@ def load_operands(
             parsed[name] = parse_ref(text)
         except ValueError as exc:
             raise CalculationError(str(exc)) from exc
+        if parsed[name].kind == "chunk":
+            raise CalculationError(f"{text} is a passage; calculate takes f_ or calc_ refs")
 
     fact_ids = [r.id for r in parsed.values() if r.kind == "fact"]
     calc_ids = [r.id for r in parsed.values() if r.kind == "calc"]

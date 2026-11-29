@@ -1,8 +1,10 @@
-"""Load cited evidence for the verifier, recomputing calculations from their inputs.
+"""Load cited evidence for the verifier: facts, calculations (recomputed from their inputs)
+and document passages.
 
 Reads only through the read-only templates. No LangChain or LangGraph imports.
 """
 
+import re
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -12,15 +14,18 @@ from verified_rag.refs import RefError, parse_ref
 from verified_rag.store.db import QueryLimits
 from verified_rag.store.templates import (
     CalculationRow,
+    ChunkRow,
     FactRow,
     calculations_by_id,
+    chunks_by_id,
     entities_by_id,
     facts_by_id,
 )
 from verified_rag.tools.calculator import CalculationError, Operand, evaluate
-from verified_rag.verify.verifier import Evidence
+from verified_rag.verify.verifier import AnyEvidence, Evidence, Passage
 
 MAX_DEPTH = 5  # calculations built on calculations
+_YEAR = re.compile(r"\b(199\d|20\d\d)\b")
 
 
 class EvidenceError(RuntimeError):
@@ -29,7 +34,7 @@ class EvidenceError(RuntimeError):
 
 def load_evidence(
     conn: psycopg.Connection, refs: Iterable[str], limits: QueryLimits
-) -> dict[str, Evidence]:
+) -> dict[str, AnyEvidence]:
     """Evidence for every valid reference in ``refs``. Unknown references are left out.
 
     A calculation whose stored result doesn't match a fresh recomputation raises
@@ -37,7 +42,18 @@ def load_evidence(
     """
     facts: dict[int, FactRow] = {}
     calcs: dict[int, CalculationRow] = {}
+    chunks: dict[int, ChunkRow] = {}
     pending = {r.strip() for r in refs}
+    chunk_ids = set[int]()
+    for text in pending:
+        try:
+            ref = parse_ref(text)
+        except RefError:
+            continue
+        if ref.kind == "chunk":
+            chunk_ids.add(ref.id)
+    if chunk_ids:
+        chunks = chunks_by_id(conn, sorted(chunk_ids), limits)
     for _ in range(MAX_DEPTH + 1):
         fact_ids, calc_ids = set[int](), set[int]()
         for text in pending:
@@ -45,7 +61,10 @@ def load_evidence(
                 ref = parse_ref(text)
             except RefError:
                 continue
-            (fact_ids if ref.kind == "fact" else calc_ids).add(ref.id)
+            if ref.kind == "fact":
+                fact_ids.add(ref.id)
+            elif ref.kind == "calc":
+                calc_ids.add(ref.id)
         fact_ids -= facts.keys()
         calc_ids -= calcs.keys()
         if not fact_ids and not calc_ids:
@@ -58,10 +77,12 @@ def load_evidence(
     else:
         raise EvidenceError("calculations nested too deeply")
 
-    entity_ids = sorted({f.entity_id for f in facts.values()})
+    entity_ids = sorted(
+        {f.entity_id for f in facts.values()} | {c.entity_id for c in chunks.values()}
+    )
     entities = entities_by_id(conn, entity_ids, limits) if entity_ids else {}
 
-    def names(fact: FactRow) -> frozenset[str]:
+    def names(fact: FactRow | ChunkRow) -> frozenset[str]:
         row = entities.get(fact.entity_id)
         raw = [fact.entity_name, *(row.aliases if row else [])]
         return frozenset(n.lower() for n in raw if n)
@@ -72,7 +93,19 @@ def load_evidence(
             found.add(fact.fiscal_year)
         return frozenset(found)
 
-    out: dict[str, Evidence] = {}
+    out: dict[str, AnyEvidence] = {}
+    for chunk in chunks.values():
+        chunk_years = {int(y) for y in _YEAR.findall(chunk.text)}
+        if chunk.fiscal_year is not None:
+            chunk_years.add(chunk.fiscal_year)
+        out[chunk.ref] = Passage(
+            ref=chunk.ref,
+            text=chunk.text,
+            years=frozenset(chunk_years),
+            entity_names=names(chunk),
+            description=f"{chunk.entity_name} {chunk.doc_type} FY{chunk.fiscal_year},"
+            f" {chunk.section_title or chunk.section}",
+        )
     for fact in facts.values():
         out[fact.ref] = Evidence(
             ref=fact.ref,
@@ -85,8 +118,9 @@ def load_evidence(
         )
 
     def build_calc(calc: CalculationRow, depth: int) -> Evidence:
-        if calc.ref in out:
-            return out[calc.ref]
+        done = out.get(calc.ref)
+        if isinstance(done, Evidence):
+            return done
         if depth > MAX_DEPTH:
             raise EvidenceError("calculations nested too deeply")
         operands: dict[str, Operand] = {}
@@ -94,9 +128,10 @@ def load_evidence(
         for name, ref_text in calc.input_refs.items():
             ref = parse_ref(ref_text)
             if ref.kind == "fact":
-                if ref_text not in out:
+                found = out.get(ref_text)
+                if not isinstance(found, Evidence):
                     raise EvidenceError(f"{calc.ref} uses missing {ref_text}")
-                ev = out[ref_text]
+                ev = found
                 fact = facts[ref.id]
                 period = fact.period_type
             else:

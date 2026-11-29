@@ -51,6 +51,7 @@ _ROUTES = {
     "/submissions/CIK0000000001.json": "submissions.json",
     "/submissions/CIK0000000001-submissions-001.json": "CIK0000000001-submissions-001.json",
     "/api/xbrl/companyfacts/CIK0000000001.json": "companyfacts.json",
+    "/Archives/edgar/data/1/000000000124000020/exmp-20240928.htm": "exmp-20240928.htm",
 }
 
 

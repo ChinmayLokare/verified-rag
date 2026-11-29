@@ -1,0 +1,14 @@
+{
+  "model": "qwen2.5:3b",
+  "provider": "ollama",
+  "seed": 7,
+  "answerable": 8,
+  "answered": 2,
+  "correct": 1,
+  "wrong_section": 1,
+  "coverage": 0.25,
+  "section_precision": 0.5,
+  "correct_refusals": "1/2",
+  "minutes": 3.8,
+  "templates": 10
+}

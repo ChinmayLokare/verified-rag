@@ -1,12 +1,14 @@
 """Agent tools: schemas the model sees, and a dispatcher that runs them (design.md 8.3).
 
 The schemas are Pydantic models bound to the chat model. The dispatcher calls the plain,
-framework-free modules (resolve, templates, calculate) and returns compact JSON. Every
-fact or calculation reference a tool returns is recorded, so the verifier can reject
-references the model never actually received.
+framework-free modules (resolve, templates, calculate, text search) and returns compact JSON.
+Every fact, calculation or passage reference a tool returns is recorded, so the verifier can
+reject references the model never actually received.
 """
 
 import json
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -15,14 +17,18 @@ from uuid import UUID
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from verified_rag.packs.interface import SectionSpec
 from verified_rag.store.db import QueryLimits
 from verified_rag.store.templates import (
+    ChunkRow,
     CompareEntitiesParams,
     FactRow,
     LookupParams,
     TimeSeriesParams,
     run_template,
 )
+from verified_rag.text.models import Embedder, Reranker
+from verified_rag.text.search import SearchConfig, search_passages
 from verified_rag.tools.calculate import calculate
 from verified_rag.tools.calculator import CalculationError
 from verified_rag.tools.resolve import resolve_concept, resolve_entity, unambiguous
@@ -80,11 +86,27 @@ class Calculate(BaseModel):
     inputs: dict[str, str] = Field(description='Name to reference, e.g. {"a": "f_12"}')
 
 
-class SubmitAnswer(DraftAnswer):
-    """Submit the final answer. Every claim needs evidence refs (f_ or calc_) from tool results.
+class SearchText(BaseModel):
+    """Find passages in a company's filings that explain something: reasons, risks, strategy.
 
-    Every number in answer_text must also appear in a claim. Write numbers as the tools gave
-    them, or rounded (e.g. "$391.0 billion", "31.5%").
+    Returns chunk_ refs with the passage text. Cite them in reason claims.
+    """
+
+    model_config = ConfigDict(title="search_text")
+    company: str = _COMPANY
+    query: str = Field(description="What to look for, e.g. 'reasons revenue changed'")
+    fiscal_year: int | None = Field(default=None, description="Fiscal year of the filing")
+    section: str | None = Field(
+        default=None, description="Optional, e.g. 'risk factors', 'md&a', 'cybersecurity'"
+    )
+
+
+class SubmitAnswer(DraftAnswer):
+    """Submit the final answer. Every claim needs evidence refs from tool results.
+
+    Numeric claims cite f_ or calc_ refs; every number in answer_text must appear in one.
+    Write numbers as the tools gave them, or rounded (e.g. "$391.0 billion", "31.5%").
+    Reason claims cite the chunk_ ref they come from and state no numbers.
     """
 
     model_config = ConfigDict(title="submit_answer", extra="forbid")
@@ -96,9 +118,26 @@ TOOL_SCHEMAS: list[type[BaseModel]] = [
     FactTimeSeries,
     CompareEntities,
     Calculate,
+    SearchText,
     SubmitAnswer,
 ]
 SUBMIT = "submit_answer"
+
+# Which tools each question kind is offered (agent.guard.question_kind). A small model given
+# every tool often answers "why" with a lookup; routing in code removes that choice.
+FIGURE_TOOLS: list[type[BaseModel]] = [
+    LookupFact,
+    FactTimeSeries,
+    CompareEntities,
+    Calculate,
+    SubmitAnswer,
+]
+REASON_TOOLS: list[type[BaseModel]] = [SearchText, SubmitAnswer]
+TOOLS_BY_KIND: dict[str, list[type[BaseModel]]] = {
+    "figure": FIGURE_TOOLS,
+    "reason": REASON_TOOLS,
+    "mixed": TOOL_SCHEMAS,
+}
 
 
 class UnresolvedName(Exception):
@@ -146,6 +185,45 @@ def _json(data: Any) -> str:
     return json.dumps(data, separators=(",", ":"), default=str)
 
 
+def _passage(row: ChunkRow) -> dict[str, Any]:
+    filed = row.filed_at.date().isoformat() if row.filed_at else None
+    return {
+        "ref": row.ref,
+        "company": row.entity_name,
+        "fiscal_year": row.fiscal_year,
+        "section": row.section_title or row.section,
+        "source": f"{row.doc_type} {row.document_external_id} filed {filed}",
+        "text": row.text,
+    }
+
+
+@dataclass
+class TextTools:
+    """What search_text needs. Models load on first use, so numeric questions stay fast."""
+
+    sections: tuple[SectionSpec, ...]
+    load_models: Callable[[], tuple[Embedder, Reranker | None]]
+    config: SearchConfig = field(default_factory=SearchConfig)
+    _models: tuple[Embedder, Reranker | None] | None = None
+
+    def models(self) -> tuple[Embedder, Reranker | None]:
+        if self._models is None:
+            self._models = self.load_models()
+        return self._models
+
+    def section_names(self, phrase: str | None) -> list[str] | None:
+        """The pack section a phrase names, e.g. 'md&a' -> ['item_7']. None means all."""
+        if phrase is None or not phrase.strip():
+            return None
+        wanted = phrase.strip().lower()
+        for s in self.sections:
+            words = {s.name, s.title.lower(), *(a.lower() for a in s.aliases)}
+            if s.index and (wanted in words or wanted in s.title.lower()):
+                return [s.name]
+        known = sorted({a for s in self.sections if s.index for a in s.aliases})
+        raise UnresolvedName(f"unknown section {phrase!r}; use one of: {', '.join(known)}")
+
+
 class AgentTools:
     """Runs tool calls for one request against the read-only data path."""
 
@@ -155,11 +233,15 @@ class AgentTools:
         pack_id: str,
         limits: QueryLimits,
         request_id: UUID | None = None,
+        text: TextTools | None = None,
+        question: str | None = None,
     ) -> None:
         self.conn = conn
         self.pack_id = pack_id
         self.limits = limits
         self.request_id = request_id
+        self.text = text
+        self.question = question  # the user's own words, also used to search and rerank
 
     @staticmethod
     def _error(message: str) -> ToolOutcome:
@@ -240,6 +322,8 @@ class AgentTools:
                 "inputs": result.inputs,
             }
             return ToolOutcome(_json(body), refs=[result.ref])
+        elif name == "search_text":
+            return self._search_text(SearchText.model_validate(args))
         else:
             return ToolOutcome(_json({"error": f"unknown tool {name!r}"}), error=True)
 
@@ -251,3 +335,35 @@ class AgentTools:
         if result.truncated:
             body["note"] = "more rows exist than shown"
         return ToolOutcome(_json(body), refs=[r.ref for r in result.rows])
+
+    def _search_text(self, a: SearchText) -> ToolOutcome:
+        if self.text is None:
+            return self._error("document text search is not available")
+        entity = self._entity(a.company)
+        sections = self.text.section_names(a.section)
+        # Keep a year filter only if the user's question names that year: small models invent
+        # one ("fiscal 2022") for questions that name none, and then find nothing.
+        fiscal_year = a.fiscal_year
+        if self.question is not None and fiscal_year is not None:
+            asked = {int(y) for y in re.findall(r"\b(?:19|20)\d\d\b", self.question)}
+            if fiscal_year not in asked:
+                fiscal_year = None
+        embedder, reranker = self.text.models()
+        rows = search_passages(
+            self.conn,
+            embedder,
+            reranker,
+            pack_id=self.pack_id,
+            entity_id=entity,
+            query=a.query,
+            fiscal_year=fiscal_year,
+            sections=sections,
+            limits=self.limits,
+            config=self.text.config,
+            extra_queries=[self.question] if self.question else (),
+            rerank_query=self.question,
+        )
+        body: dict[str, Any] = {"passages": [_passage(r) for r in rows]}
+        if not rows:
+            body["note"] = "no matching passages; try other words or another fiscal_year"
+        return ToolOutcome(_json(body), refs=[r.ref for r in rows])

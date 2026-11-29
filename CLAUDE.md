@@ -33,7 +33,7 @@ Agentic RAG over documents that mix prose and structured data. Every number and 
 
 ## Current status
 
-M0 (skeleton), M1 (facts path), and M2 (agent and verifier) are done. M2 runs on a free local model (Ollama `qwen2.5:3b`, ADR-10); LangSmith tracing is not wired yet (needs a free key). Next is M3 (text path).
+M0 (skeleton), M1 (facts path), M2 (agent and verifier), and M3 (text path, ADR-11) are done. Everything runs on free local models (Ollama `qwen2.5:3b`, ADR-10; fastembed `bge-small` and a MiniLM reranker on CPU). LangSmith tracing is not wired yet (needs a free key). Next is M4 (evals).
 
 ```sh
 docker compose up -d          # Postgres 17 + pgvector on localhost:5433 (5432 is often taken by a native install)
@@ -49,8 +49,13 @@ uv run vrag compare "operating income" --entities AAPL MSFT --from 2022 --to 202
 uv run vrag calc "(a - b) / b * 100" a=f_12 b=f_9
 uv run vrag source f_12
 uv run vrag resolve-entity "apple" ; uv run vrag resolve-concept "sales"
+uv run vrag ingest-text [NKE ...] [--offline] [--dry-run]   # 10-K text -> chunks + embeddings (after ingest)
+uv run vrag search NKE "why revenue changed" --year 2024 [--section "md&a"] [--mode hybrid|keyword|vector]
+uv run vrag source chunk_123                                 # a passage and its filing
 uv run vrag ask "What was Apple's revenue in fiscal 2024?"   # agent + verifier; needs Ollama
 uv run python -m evals.harness.run                  # M2 smoke eval; --paid for paid providers
+uv run python -m evals.harness.retrieval [--embedders A,B]   # M3 retrieval eval, no model calls
+uv run python -m evals.harness.text_run             # M3 "why" questions through the agent
 ```
 
 - On this Windows machine `uv` may not be on PATH; use `python -m uv ...` with no venv active.
@@ -63,5 +68,7 @@ uv run python -m evals.harness.run                  # M2 smoke eval; --paid for 
 - Raw downloads are cached in `data/raw/<pack>/` (gitignored). `--offline` re-runs from the cache.
 - CLI exit codes: 0 ok, 1 error, 2 refused (ambiguous entity/concept or no clean value).
 - Tests use a synthetic company in `tests/fixtures/edgar/` (made-up numbers). Never put real figures from memory in fixtures or docs.
+- Text path (M3, ADR-11): embeddings and reranking run on CPU through fastembed (weights cached in `data/models/`, first use downloads them). Sections come from `text:` in `packs/finance/pack.yaml`. Bump `TEXT_PARSER_VERSION` (core, `ingest/text_pipeline.py`) or the pack's `text.parser_version` when parsing or chunking output changes.
+- Textual claims need a verbatim `quote` from a cited `chunk_` passage plus a support-judge pass; they may not state amounts (figures stay in numeric claims from `facts`).
 - Migrations are forward-only numbered SQL files in `src/verified_rag/store/migrations/`. Never edit an applied one; add a new file (ADR-8, `docs/adr/0008-plain-sql-migrations.md`).
 - New ADRs go in `docs/adr/`, continuing from ADR-7 in the design doc.

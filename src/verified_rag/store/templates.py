@@ -17,7 +17,7 @@ import psycopg
 from psycopg.rows import class_row
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
-from verified_rag.refs import calc_ref, fact_ref
+from verified_rag.refs import calc_ref, chunk_ref, fact_ref
 from verified_rag.store.db import QueryLimits, read_only
 
 FiscalPeriodName = Literal["FY", "Q1", "Q2", "Q3", "Q4", "H1", "9M"]
@@ -92,6 +92,28 @@ class ConceptAliasRow:
     unit_kind: str
     alias: str
     source: str
+
+
+@dataclass(frozen=True)
+class ChunkRow:
+    chunk_id: int
+    entity_id: int
+    entity_name: str
+    document_external_id: str
+    doc_type: str
+    filed_at: datetime | None
+    source_uri: str
+    fiscal_year: int | None
+    section: str | None
+    section_title: str | None
+    table_id: str | None
+    text: str
+    context_header: str
+    score: float = 0.0  # fused retrieval score; 0 when loaded by ID
+
+    @property
+    def ref(self) -> str:
+        return chunk_ref(self.chunk_id)
 
 
 @dataclass(frozen=True)
@@ -315,3 +337,86 @@ def list_concept_aliases(
     cap = limits.max_rows * 20
     with read_only(conn, limits), conn.cursor(row_factory=class_row(ConceptAliasRow)) as cur:
         return cur.execute(_CONCEPT_ALIASES, {"pack_id": pack_id, "limit": cap}).fetchall()
+
+
+# --- text search (M3) ------------------------------------------------------------------------
+
+SearchMode = Literal["hybrid", "keyword", "vector"]
+RRF_K = 60  # reciprocal rank fusion constant (Cormack et al. 2009)
+
+
+class TextSearchParams(_Params):
+    """Passages of one entity's documents, ranked by keyword and vector search, then fused."""
+
+    template: Literal["text_search"] = "text_search"
+    pack_id: str
+    entity_id: PositiveInt
+    query: str = Field(min_length=2, max_length=500)
+    embedding: list[float] = Field(min_length=1, max_length=4096)
+    fiscal_year: Year | None = None
+    sections: list[str] | None = Field(default=None, min_length=1, max_length=10)
+    mode: SearchMode = "hybrid"
+    candidates: Annotated[int, Field(ge=1, le=200)] = 20  # per retriever
+    limit: Annotated[int, Field(ge=1, le=100)] = 20  # after fusion
+
+
+_CHUNK_COLUMNS: LiteralString = (
+    "c.chunk_id, c.entity_id, c.entity_name, c.document_external_id, c.doc_type, c.filed_at,"
+    " c.source_uri, c.fiscal_year, c.section, c.section_title, c.table_id, c.text,"
+    " c.context_header"
+)
+
+_CHUNK_FILTER: LiteralString = (
+    " pack_id = %(pack_id)s AND entity_id = %(entity_id)s"
+    " AND (%(fiscal_year)s::integer IS NULL OR fiscal_year = %(fiscal_year)s::integer)"
+    " AND (%(sections)s::text[] IS NULL OR section = ANY(%(sections)s::text[]))"
+)
+
+# Keyword side: the query's lexemes OR'ed together (plainto_tsquery ANDs them, which misses
+# most passages for a whole question). Vector side: exact cosine distance over the filtered
+# rows. "+ 0" keeps the planner off the HNSW index, which would filter after its top-k and
+# can return too few rows; one entity's chunks are few enough to scan.
+# Only LiteralString constants are joined; every value is a bound parameter.
+_TEXT_SEARCH: LiteralString = (
+    "WITH q AS (SELECT nullif(replace(plainto_tsquery('english', %(query)s)::text, '&', '|'),"  # noqa: S608
+    "  '')::tsquery AS tsq),"
+    " kw AS (SELECT chunk_id, row_number() OVER (ORDER BY ts_rank_cd(tsv, q.tsq) DESC,"
+    "  chunk_id) AS rank FROM v_chunks, q WHERE %(use_keyword)s AND q.tsq IS NOT NULL"
+    "  AND tsv @@ q.tsq AND" + _CHUNK_FILTER + " ORDER BY rank LIMIT %(candidates)s),"
+    " vec AS (SELECT chunk_id, row_number() OVER (ORDER BY (embedding <=> %(embedding)s::vector)"
+    "  + 0, chunk_id) AS rank FROM v_chunks WHERE %(use_vector)s AND embedding IS NOT NULL AND"
+    + _CHUNK_FILTER
+    + " ORDER BY rank LIMIT %(candidates)s)"
+    " SELECT " + _CHUNK_COLUMNS + ", (coalesce(1.0 / (%(rrf_k)s + kw.rank), 0)"
+    " + coalesce(1.0 / (%(rrf_k)s + vec.rank), 0))::float8 AS score"
+    " FROM kw FULL OUTER JOIN vec USING (chunk_id) JOIN v_chunks c USING (chunk_id)"
+    " ORDER BY score DESC, c.chunk_id LIMIT %(limit)s"
+)
+
+_CHUNKS_BY_ID: LiteralString = (  # constants only, values are bound
+    "SELECT " + _CHUNK_COLUMNS + " FROM v_chunks c WHERE c.chunk_id = ANY(%(ids)s)"  # noqa: S608
+    " ORDER BY c.chunk_id LIMIT %(limit)s"
+)
+
+
+def text_search(
+    conn: psycopg.Connection, params: TextSearchParams, limits: QueryLimits
+) -> list[ChunkRow]:
+    bound: dict[str, Any] = params.model_dump(exclude={"template", "embedding", "mode"})
+    bound |= {
+        "embedding": "[" + ",".join(f"{v:.7g}" for v in params.embedding) + "]",
+        "use_keyword": params.mode in ("hybrid", "keyword"),
+        "use_vector": params.mode in ("hybrid", "vector"),
+        "rrf_k": RRF_K,
+        "limit": min(params.limit, limits.max_rows),
+    }
+    with read_only(conn, limits), conn.cursor(row_factory=class_row(ChunkRow)) as cur:
+        return cur.execute(_TEXT_SEARCH, bound).fetchall()
+
+
+def chunks_by_id(
+    conn: psycopg.Connection, chunk_ids: list[int], limits: QueryLimits
+) -> dict[int, ChunkRow]:
+    with read_only(conn, limits), conn.cursor(row_factory=class_row(ChunkRow)) as cur:
+        rows = cur.execute(_CHUNKS_BY_ID, {"ids": chunk_ids, "limit": limits.max_rows}).fetchall()
+    return {r.chunk_id: r for r in rows}

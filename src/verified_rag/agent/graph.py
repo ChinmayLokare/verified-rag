@@ -30,10 +30,16 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ValidationError
 
-from verified_rag.agent.guard import check_question
-from verified_rag.agent.tools import SUBMIT, TOOL_SCHEMAS, AgentTools, ToolOutcome
+from verified_rag.agent.guard import check_question, question_kind
+from verified_rag.agent.tools import SUBMIT, TOOLS_BY_KIND, AgentTools, ToolOutcome
 from verified_rag.verify.evidence import EvidenceError
-from verified_rag.verify.verifier import DraftAnswer, Evidence, VerificationResult, verify
+from verified_rag.verify.verifier import (
+    AnyEvidence,
+    DraftAnswer,
+    SupportJudge,
+    VerificationResult,
+    verify,
+)
 
 CANNOT = "CANNOT ANSWER:"
 
@@ -45,6 +51,8 @@ class CitedClaim(BaseModel):
     text: str
     evidence: list[str]
     sources: list[str]  # human-readable description of each ref
+    quote: str | None = None  # textual claims: the verbatim words from the passage
+    support: str | None = None  # textual claims: the judge's label
 
 
 class Outcome(BaseModel):
@@ -74,6 +82,7 @@ class AgentState(TypedDict, total=False):
     refusal: str
     problems: list[str]
     outcome: Outcome
+    kind: str  # figure, reason or mixed: which tools the model is offered
     _route: str
 
 
@@ -82,7 +91,7 @@ class AgentDeps:
     model: BaseChatModel
     tools: AgentTools
     system_prompt: str
-    load_evidence: Callable[[list[str]], Mapping[str, Evidence]]
+    load_evidence: Callable[[list[str]], Mapping[str, AnyEvidence]]
     max_model_calls: int
     timeout_s: float
     max_cost_usd: float
@@ -90,6 +99,8 @@ class AgentDeps:
     input_usd_per_mtok: float = 0.0
     output_usd_per_mtok: float = 0.0
     progress: Callable[[str], None] | None = None  # live step messages, e.g. for the CLI
+    judge: SupportJudge | None = None  # textual claims; None means they can't pass
+    accept_partial: bool = False
 
 
 def _last_ai(state: AgentState) -> AIMessage:
@@ -119,7 +130,12 @@ def _brief_result(outcome: ToolOutcome) -> str:
 
 
 def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentState, AgentState]:
-    model: Runnable[Any, AIMessage] = deps.model.bind_tools(TOOL_SCHEMAS)
+    bound: dict[str, Runnable[Any, AIMessage]] = {}
+
+    def model_for(kind: str) -> Runnable[Any, AIMessage]:
+        if kind not in bound:
+            bound[kind] = deps.model.bind_tools(TOOLS_BY_KIND.get(kind, TOOLS_BY_KIND["mixed"]))
+        return bound[kind]
 
     def say(message: str) -> None:
         if deps.progress is not None:
@@ -149,6 +165,9 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
         }
         if reason:
             return {**base, "refusal": reason, "_route": "refuse"}
+        kind = question_kind(state.get("question", ""))
+        say(f"guard: {kind} question")
+        base["kind"] = kind
         messages: list[AnyMessage] = [
             SystemMessage(deps.system_prompt),
             HumanMessage(f"Question: {state.get('question', '')}"),
@@ -160,7 +179,7 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
         if reason:
             return {"refusal": reason, "_route": "refuse"}
         say(f"model call {state.get('model_calls', 0) + 1}: thinking...")
-        reply = model.invoke(state.get("messages", []))
+        reply = model_for(state.get("kind", "mixed")).invoke(state.get("messages", []))
         usage = reply.usage_metadata or {}
         say(
             f"  ({usage.get('input_tokens', '?')} tokens in, {usage.get('output_tokens', '?')} out)"
@@ -236,10 +255,25 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
             # Nothing is returned unverified: if the verifier can't run, refuse.
             return {"refusal": f"the verifier could not run: {exc}", "_route": "refuse"}
         say(f"verify: checking {len(draft.claims)} claim(s)")
-        result = verify(draft, evidence, state.get("seen_refs", []))
+        try:
+            result = verify(
+                draft,
+                evidence,
+                state.get("seen_refs", []),
+                judge=deps.judge,
+                accept_partial=deps.accept_partial,
+            )
+        except Exception as exc:  # the support judge failed: the verifier can't run
+            return {
+                "refusal": f"the verifier could not run: {exc.__class__.__name__}",
+                "_route": "refuse",
+            }
+        for check in result.checks:
+            if check.support is not None:
+                say(f"  support check: {check.support} for {check.claim.text[:60]!r}")
         say("verify: passed" if result.ok else f"verify: failed ({len(result.reasons)} problem(s))")
         if result.ok:
-            return {"outcome": _answered(state, draft, evidence), "_route": "end"}
+            return {"outcome": _answered(state, draft, evidence, result), "_route": "end"}
         return _send_back(state, call_id, result.reasons, result)
 
     def _send_back(
@@ -258,6 +292,7 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
             return {
                 "messages": [feedback],
                 "retries": state.get("retries", 0) + 1,
+                "problems": reasons,  # shown with a refusal if the retry doesn't fix them
                 "_route": "agent",
             }
         return {
@@ -267,15 +302,20 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
         }
 
     def _answered(
-        state: AgentState, draft: DraftAnswer, evidence: Mapping[str, Evidence]
+        state: AgentState,
+        draft: DraftAnswer,
+        evidence: Mapping[str, AnyEvidence],
+        result: VerificationResult,
     ) -> Outcome:
         claims = [
             CitedClaim(
-                text=c.text,
-                evidence=c.evidence,
-                sources=[evidence[r].description for r in c.evidence if r in evidence],
+                text=check.claim.text,
+                evidence=check.claim.evidence,
+                sources=[evidence[r].description for r in check.claim.evidence if r in evidence],
+                quote=check.quote,
+                support=check.support,
             )
-            for c in draft.claims
+            for check in result.checks
         ]
         return Outcome(
             status="answered",

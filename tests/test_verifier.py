@@ -2,8 +2,18 @@ from decimal import Decimal
 
 import pytest
 
+from tests.text_fakes import FixedJudge
 from verified_rag.verify.numbers import find_numbers, matches
-from verified_rag.verify.verifier import Claim, DraftAnswer, Evidence, verify
+from verified_rag.verify.verifier import (
+    Claim,
+    DraftAnswer,
+    Evidence,
+    Passage,
+    claim_kind,
+    grounding_problem,
+    quote_in,
+    verify,
+)
 
 REV_24 = Evidence(
     ref="f_2",
@@ -166,11 +176,221 @@ def test_ref_must_have_been_seen_in_this_request() -> None:
     assert not verify(draft, ALL, seen_refs={"f_1"}).ok
 
 
-def test_textual_claims_fail_until_text_path() -> None:
-    draft = DraftAnswer(
-        answer_text="Example Corp grew because of services.",
-        claims=[Claim(text="Growth came from services", type="textual", evidence=["f_2"])],
+# --- textual claims (M3) ----------------------------------------------------------------------
+
+MDA = Passage(
+    ref="chunk_7",
+    text=(
+        "Net sales increased in fiscal 2024 mainly due to higher demand for the Widget Pro"
+        " line and growth in services.\nOperating expenses rose because of new hiring."
+    ),
+    years=frozenset({2024}),
+    entity_names=REV_24.entity_names,
+    description="Example Corp 10-K FY2024, Item 7. MD&A",
+)
+TEXT = {**ALL, MDA.ref: MDA}
+TEXT_SEEN = set(TEXT)
+QUOTE = "mainly due to higher demand for the Widget Pro line"
+
+
+def _textual(claim: str, quote: str | None, refs: list[str] | None = None) -> DraftAnswer:
+    return DraftAnswer(
+        answer_text=f"Example Corp says {claim[0].lower()}{claim[1:]}.",
+        claims=[Claim(text=claim, evidence=refs or ["chunk_7"], quote=quote)],
     )
-    result = verify(draft, ALL, SEEN)
+
+
+def test_textual_claim_with_verbatim_quote_passes() -> None:
+    judge = FixedJudge("supported", quote="higher demand for the Widget Pro line")
+    draft = _textual("Net sales grew on higher Widget Pro demand in fiscal 2024", QUOTE)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
+    assert result.ok, result.reasons
+    assert result.checks[0].support == "supported"
+    assert judge.calls == [(draft.claims[0].text, MDA.text)]
+
+
+def test_claim_type_is_inferred_from_the_refs() -> None:
+    assert claim_kind(Claim(text="x", evidence=["chunk_7"])) == "textual"
+    assert claim_kind(Claim(text="x", evidence=["f_2"])) == "numeric"
+    assert claim_kind(Claim(text="x", evidence=["chunk_7", "f_2"])) == "numeric"
+    assert claim_kind(Claim(text="x", type="textual", evidence=["f_2"])) == "textual"
+
+
+def test_quote_matching_ignores_case_spacing_and_quote_style() -> None:
+    passage = "Management\u2019s view:  demand  was STRONG \u2014 everywhere."
+    assert quote_in("management's view: demand was strong - everywhere", passage)
+    assert quote_in('"demand was strong"', passage)
+    assert not quote_in("demand was very strong", passage)
+    assert not quote_in("", passage)
+
+
+@pytest.mark.parametrize(
+    ("quote", "problem"),
+    [
+        ("higher demand", "at least 4 words"),
+        ("mainly due to strong pricing in all regions", "word for word"),
+        ("mainly due to ... Widget Pro line", "word for word"),  # no elisions
+    ],
+)
+def test_textual_claim_quote_must_be_verbatim(quote: str | None, problem: str) -> None:
+    draft = _textual("Net sales grew on higher Widget Pro demand", quote)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge())
     assert not result.ok
-    assert "M3" in result.reasons[0]
+    assert problem in result.reasons[0]
+
+
+def test_textual_claim_must_cite_passages_seen_in_this_request() -> None:
+    draft = _textual("Net sales grew on higher Widget Pro demand", QUOTE)
+    result = verify(draft, TEXT, seen_refs=set(ALL), judge=FixedJudge())
+    assert "was not returned" in result.reasons[0]
+    mixed = _textual("Net sales grew on Widget Pro demand", QUOTE, refs=["f_2"])
+    mixed.claims[0].type = "textual"
+    assert "cite passages" in verify(mixed, TEXT, TEXT_SEEN, judge=FixedJudge()).reasons[0]
+
+
+def test_numeric_claim_cannot_cite_a_passage() -> None:
+    draft = _draft(
+        "Example revenue was $512.3 billion.", ("Revenue was $512.3 billion", ["chunk_7"])
+    )
+    draft.claims[0].type = "numeric"
+    assert "not passages" in verify(draft, TEXT, TEXT_SEEN).reasons[0]
+
+
+def test_textual_claim_cannot_carry_amounts() -> None:
+    draft = _textual("Net sales grew 19% on higher Widget Pro demand", QUOTE)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge())
+    assert any("can't state amounts" in r for r in result.reasons)
+
+
+def test_textual_claim_years_must_be_years_of_the_passage() -> None:
+    draft = _textual("Net sales grew on higher Widget Pro demand in fiscal 2021", QUOTE)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge())
+    assert any("year 2021" in r for r in result.reasons)
+
+
+@pytest.mark.parametrize(("label", "accept_partial", "ok"), [
+    ("unsupported", False, False),
+    ("partial", False, False),
+    ("partial", True, True),
+])  # fmt: skip
+def test_support_label_decides(label: str, accept_partial: bool, ok: bool) -> None:
+    judge = FixedJudge(label, quote="higher demand for the Widget Pro line")  # type: ignore[arg-type]
+    draft = _textual("Net sales grew on higher Widget Pro demand", QUOTE)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=judge, accept_partial=accept_partial)
+    assert result.ok is ok
+
+
+def test_judge_cannot_invent_its_quote() -> None:
+    judge = FixedJudge("supported", quote="record demand in every single market")
+    draft = _textual("Net sales grew on higher Widget Pro demand", QUOTE)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
+    assert not result.ok
+    assert "aren't in the passage" in result.reasons[0]
+
+
+def test_textual_claims_need_a_judge() -> None:
+    draft = _textual("Net sales grew on higher Widget Pro demand", QUOTE)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=None)
+    assert not result.ok
+    assert "no support judge" in result.reasons[0]
+
+
+def test_answer_text_amounts_still_need_numeric_evidence() -> None:
+    draft = DraftAnswer(
+        answer_text="Example Corp's net sales grew 19% on higher Widget Pro demand.",
+        claims=[Claim(text="Net sales grew on higher Widget Pro demand", evidence=["chunk_7"],
+                      quote=QUOTE)],
+    )  # fmt: skip
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge(quote=QUOTE))
+    assert not result.ok
+    assert any("19%" in p for p in result.answer_problems)
+
+
+def test_mixed_answer_with_figure_and_reason_passes() -> None:
+    draft = DraftAnswer(
+        answer_text=(
+            "Example Corp's revenue in fiscal 2024 was $512.3 billion, mainly due to higher"
+            " demand for the Widget Pro line."
+        ),
+        claims=[
+            Claim(text="Revenue in fiscal 2024 was $512.3 billion", evidence=["f_2"]),
+            Claim(text="Sales grew on Widget Pro demand", evidence=["chunk_7"], quote=QUOTE),
+        ],
+    )
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge(quote=QUOTE))
+    assert result.ok, result.reasons
+
+
+def test_without_an_agent_quote_the_judges_quote_is_the_evidence() -> None:
+    judge = FixedJudge("supported", quote="higher demand for the Widget Pro line")
+    draft = _textual("Net sales grew on higher Widget Pro demand", None)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
+    assert result.ok, result.reasons
+    assert result.checks[0].quote == "higher demand for the Widget Pro line"
+
+
+@pytest.mark.parametrize(
+    ("judge_quote", "problem"),
+    [
+        ("Widget Pro", "did not quote"),
+        ("higher demand . . . growth in services", "aren't in the passage"),  # stitched
+    ],
+)
+def test_judge_quote_must_be_real_when_it_is_the_evidence(judge_quote: str, problem: str) -> None:
+    draft = _textual("Net sales grew on higher Widget Pro demand", None)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge("supported", quote=judge_quote))
+    assert not result.ok
+    assert problem in result.reasons[0]
+
+
+def test_each_cited_passage_is_tried() -> None:
+    other = Passage("chunk_8", "Unrelated text about office leases.", frozenset({2024}),
+                    REV_24.entity_names, "Example Corp 10-K FY2024, Item 2")  # fmt: skip
+    evidence = {**TEXT, other.ref: other}
+    judge = FixedJudge("supported", quote="higher demand for the Widget Pro line")
+    draft = _textual("Net sales grew on higher Widget Pro demand", None, ["chunk_8", "chunk_7"])
+    result = verify(draft, evidence, set(evidence), judge=judge)
+    assert result.ok, result.reasons
+    assert len(judge.calls) == 1  # chunk_8 fails the code grounding check before the judge
+
+
+# --- code grounding (M3, after the eval found a false-premise answer) -------------------------
+
+
+def test_false_premise_in_the_answer_text_is_blocked() -> None:
+    """The judge says 'supported', but the prose names a place no passage mentions."""
+    judge = FixedJudge("supported", quote="higher demand for the Widget Pro line")
+    draft = DraftAnswer(
+        answer_text="Example Corp stopped selling in Antarctica due to higher Widget Pro demand.",
+        claims=[Claim(text="Net sales grew on higher Widget Pro demand", evidence=["chunk_7"])],
+    )
+    result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
+    assert not result.ok
+    assert result.answer_problems == ["'Antarctica' in the answer text isn't in any cited passage"]
+
+
+@pytest.mark.parametrize(
+    ("claim", "problem"),
+    [
+        ("Net sales grew because of the Antarctica expansion", "'Antarctica' isn't in"),
+        ("Profits soared thanks to brilliant marketing campaigns", "most of the claim's words"),
+        ("The Company's sales rose on Widget Pro demand", None),  # possessive, sentence start
+        ("Net sales grew on higher Widget Pro demand", None),
+        ("Example Corp saw higher demand for its Widget Pro line", None),  # company name is fine
+    ],
+)
+def test_grounding_problem(claim: str, problem: str | None) -> None:
+    found = grounding_problem(claim, MDA.text, REV_24.entity_names)
+    if problem is None:
+        assert found is None
+    else:
+        assert found is not None
+        assert problem in found
+
+
+def test_ungrounded_claim_never_reaches_the_judge() -> None:
+    judge = FixedJudge("supported")
+    draft = _textual("Net sales grew because of the Antarctica expansion", None)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
+    assert not result.ok
+    assert judge.calls == []

@@ -18,20 +18,24 @@ import psycopg
 from verified_rag.config import Settings, get_settings
 from verified_rag.ingest.normalize import NormalizeReport
 from verified_rag.ingest.pipeline import IngestReport, ingest
-from verified_rag.packs.interface import PackContext
+from verified_rag.ingest.text_pipeline import ingest_text
+from verified_rag.packs.interface import EntityConfig, Pack, PackContext
 from verified_rag.packs.loader import load_pack
 from verified_rag.refs import RefError, parse_ref
 from verified_rag.store import migrate
 from verified_rag.store.db import QueryLimits, connect
 from verified_rag.store.templates import (
+    ChunkRow,
     CompareEntitiesParams,
     FactRow,
     FactSourceParams,
     LookupParams,
     QueryResult,
     TimeSeriesParams,
+    chunks_by_id,
     run_template,
 )
+from verified_rag.text.search import search_passages
 from verified_rag.tools.calculate import calculate
 from verified_rag.tools.calculator import CalculationError
 from verified_rag.tools.resolve import (
@@ -61,6 +65,15 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument("entities", nargs="*", help="entity refs (default: all in pack.yaml)")
     i.add_argument("--offline", action="store_true", help="use only the local raw store")
     i.add_argument("-v", "--verbose", action="store_true", help="print conflicts and checks")
+
+    it = commands.add_parser(
+        "ingest-text", help="parse, chunk and embed filing text (run ingest first)"
+    )
+    it.add_argument("entities", nargs="*", help="entity refs (default: all in pack.yaml)")
+    it.add_argument("--offline", action="store_true", help="use only the local raw store")
+    it.add_argument(
+        "--dry-run", action="store_true", help="parse and count chunks; don't embed or write"
+    )
 
     re_ = commands.add_parser("resolve-entity", help="show entity candidates for a name")
     re_.add_argument("name")
@@ -93,7 +106,17 @@ def _parser() -> argparse.ArgumentParser:
     calc.add_argument("expression")
     calc.add_argument("inputs", nargs="+", metavar="NAME=REF")
 
-    src = commands.add_parser("source", help="where a fact came from, e.g. source f_12")
+    se = commands.add_parser(
+        "search", help='passages from filings, e.g. search NKE "why revenue changed" --year 2024'
+    )
+    se.add_argument("entity")
+    se.add_argument("query")
+    se.add_argument("--year", type=int, help="fiscal year of the filing")
+    se.add_argument("--section", help="e.g. 'risk factors', 'md&a'")
+    se.add_argument("--mode", choices=["hybrid", "keyword", "vector"], default="hybrid")
+    se.add_argument("--no-rerank", action="store_true", help="skip the reranker")
+
+    src = commands.add_parser("source", help="where a fact or passage came from, e.g. source f_12")
     src.add_argument("ref")
 
     ask = commands.add_parser("ask", help='a question in plain English, e.g. ask "..."')
@@ -109,6 +132,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _migrate(settings, status=args.status)
         if args.command == "ingest":
             return _ingest(settings, args)
+        if args.command == "ingest-text":
+            return _ingest_text(settings, args)
         if args.command == "ask":
             return _ask(settings, args.question, args.pack)
         with connect(settings.database_url) as conn:
@@ -139,6 +164,54 @@ def _migrate(settings: Settings, *, status: bool) -> int:
     if not applied:
         print("database is up to date")
     return 0
+
+
+def _selected(pack: Pack, refs: Sequence[str]) -> list[EntityConfig] | None:
+    wanted = {e.upper() for e in refs}
+    entities = [e for e in pack.spec.entities if not wanted or e.ref.upper() in wanted]
+    unknown = wanted - {e.ref.upper() for e in entities}
+    if unknown:
+        print(f"not in {pack.spec.id}/pack.yaml: {', '.join(sorted(unknown))}", file=sys.stderr)
+        return None
+    return entities
+
+
+def _ingest_text(settings: Settings, args: argparse.Namespace) -> int:
+    pack = load_pack(args.pack, settings.packs_dir)
+    if pack.spec.text is None:
+        print(f"pack {pack.spec.id} has no text configuration", file=sys.stderr)
+        return 1
+    entities = _selected(pack, args.entities)
+    if entities is None:
+        return 1
+    ctx = PackContext(
+        raw_dir=settings.raw_dir / pack.spec.id,
+        document_types=frozenset(pack.spec.text.document_types),
+        offline=args.offline,
+    )
+    embedder = None
+    if not args.dry_run:
+        from verified_rag.text.models import FastEmbedder
+
+        print(f"loading embedding model {settings.embedding_model}...", file=sys.stderr)
+        embedder = FastEmbedder(settings.embedding_model, settings.model_cache_dir)
+    started = time.monotonic()
+
+    def progress(line: str) -> None:
+        print(f"[{time.monotonic() - started:6.1f}s] {line}", flush=True)
+
+    with connect(settings.database_url) as conn:
+        report = ingest_text(conn, pack, ctx, embedder, entities, progress=progress)
+    failed = sum(1 for r in report.results if not r.ok)
+    print(f"{len(report.results) - failed} documents ok, {failed} failed")
+    if args.dry_run:
+        for r in report.results:
+            if r.ok:
+                print(
+                    f"  {r.ticker:<5} FY{r.fiscal_year} "
+                    + " ".join(f"{k}={v}" for k, v in sorted(r.sections.items()))
+                )
+    return 0 if report.ok else 1
 
 
 def _ingest(settings: Settings, args: argparse.Namespace) -> int:
@@ -177,6 +250,8 @@ def _ask(settings: Settings, question: str, pack: str) -> int:
         print()
         for claim in outcome.claims:
             print(f"  - {claim.text}")
+            if claim.quote:
+                print(f'      quote: "{claim.quote}" (support: {claim.support})')
             for ref, source in zip(claim.evidence, claim.sources, strict=False):
                 print(f"      {ref}: {source}")
         print()
@@ -232,10 +307,18 @@ def _query(conn: psycopg.Connection, settings: Settings, args: argparse.Namespac
         return 0
     if args.command == "source":
         ref = parse_ref(args.ref)
+        if ref.kind == "chunk":
+            chunk = chunks_by_id(conn, [ref.id], limits).get(ref.id)
+            if chunk is None:
+                raise Refusal(f"no passage {args.ref}")
+            _print_passage(chunk, full=True)
+            return 0
         if ref.kind != "fact":
-            raise Refusal("source takes a fact reference like f_12")
+            raise Refusal("source takes a fact or passage reference like f_12 or chunk_5")
         result = run_template(conn, FactSourceParams(fact_id=ref.id), limits)
         return _print_facts(result, empty=f"no fact {args.ref}", detail=True)
+    if args.command == "search":
+        return _search(conn, settings, args, limits)
 
     if args.command == "compare":
         concept = _pick_concept(conn, pack, args.concept, limits)
@@ -271,6 +354,51 @@ def _query(conn: psycopg.Connection, settings: Settings, args: argparse.Namespac
         empty=f"no {concept.name} for {entity.name} in that period",
         detail=args.command == "lookup",
     )
+
+
+def _search(
+    conn: psycopg.Connection, settings: Settings, args: argparse.Namespace, limits: QueryLimits
+) -> int:
+    from verified_rag.agent.ask import text_tools
+
+    pack = load_pack(args.pack, settings.packs_dir)
+    if pack.spec.text is None:
+        raise Refusal(f"pack {pack.spec.id} has no text path")
+    tools = text_tools(settings, pack.spec.text.sections)
+    entity = _pick_entity(conn, args.pack, args.entity, limits)
+    sections = tools.section_names(args.section)
+    embedder, reranker = tools.models()
+    rows = search_passages(
+        conn,
+        embedder,
+        None if args.no_rerank else reranker,
+        pack_id=pack.spec.id,
+        entity_id=entity.entity_id,
+        query=args.query,
+        fiscal_year=args.year,
+        sections=sections,
+        limits=limits,
+        config=tools.config,
+        mode=args.mode,
+    )
+    if not rows:
+        raise Refusal("no matching passages")
+    for row in rows:
+        _print_passage(row, full=False)
+    return 0
+
+
+def _print_passage(row: ChunkRow, *, full: bool) -> None:
+    filed = row.filed_at.date().isoformat() if row.filed_at else "?"
+    score = f"  score {row.score:.3f}" if row.score else ""
+    print(f"{row.ref}  {row.entity_name} {row.doc_type} FY{row.fiscal_year}{score}")
+    print(f"  {row.section_title or row.section} | {row.document_external_id} filed {filed}")
+    text = row.text if full or len(row.text) <= 400 else row.text[:400] + " ..."
+    for line in text.splitlines():
+        print(f"    {line}")
+    if full:
+        print(f"  {row.source_uri}")
+    print()
 
 
 # --- helpers ---------------------------------------------------------------------------------

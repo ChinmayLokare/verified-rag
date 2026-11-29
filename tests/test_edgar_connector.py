@@ -96,3 +96,47 @@ def test_user_agent_with_contact_is_required(
     conn = edgar.EdgarConnector(ctx, edgar.EdgarSettings(_env_file=None, sec_user_agent="anon"))
     with pytest.raises(edgar.EdgarError, match="VRAG_FINANCE_SEC_USER_AGENT"):
         conn.fetch_entity(EntityConfig(ref="EXMP"), wanted_tags(finance_spec))
+
+
+# --- filing documents (M3) --------------------------------------------------------------------
+
+DOC_URL = "https://www.sec.gov/Archives/edgar/data/1/000000000124000020/exmp-20240928.htm"
+
+
+def _doc(uri: str = DOC_URL) -> Any:
+    from verified_rag.packs.interface import TextDocumentRef
+
+    return TextDocumentRef("0000000001", "0000000001-24-000020", uri)
+
+
+def test_fetch_document_downloads_and_caches(finance_spec: PackSpec, tmp_path: Path) -> None:
+    raw = _connector(finance_spec, tmp_path, fixture_transport()).fetch_document(_doc())
+    assert b"Widget Pro" in raw
+    cached = tmp_path / "0000000001" / "0000000001-24-000020" / "exmp-20240928.htm"
+    assert cached.read_bytes() == raw
+    offline = _connector(finance_spec, tmp_path, None, offline=True)
+    assert offline.fetch_document(_doc()) == raw
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://evil.example.com/Archives/edgar/data/1/000000000124000020/exmp-20240928.htm",
+        "https://www.sec.gov/Archives/edgar/data/2/000000000124000020/exmp-20240928.htm",
+        "https://www.sec.gov/Archives/edgar/data/1/000000000124000020/../../x/exmp.htm",
+        "https://www.sec.gov/Archives/edgar/data/1/000000000124000020/sub/exmp.htm",
+        "https://www.sec.gov/Archives/edgar/data/1/000000000124000020/exmp.pdf",
+    ],
+)
+def test_fetch_document_only_reads_the_filings_own_folder(
+    finance_spec: PackSpec, tmp_path: Path, uri: str
+) -> None:
+    conn = _connector(finance_spec, tmp_path, fixture_transport())
+    with pytest.raises(edgar.EdgarError, match="not a primary filing document"):
+        conn.fetch_document(_doc(uri))
+
+
+def test_fetch_document_offline_needs_the_cache(finance_spec: PackSpec, tmp_path: Path) -> None:
+    conn = _connector(finance_spec, tmp_path, None, offline=True)
+    with pytest.raises(edgar.EdgarError, match="offline and not cached"):
+        conn.fetch_document(_doc())
