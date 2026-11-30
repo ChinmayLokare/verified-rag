@@ -69,6 +69,6 @@ uv run python -m evals.harness.text_run             # M3 "why" questions through
 - CLI exit codes: 0 ok, 1 error, 2 refused (ambiguous entity/concept or no clean value).
 - Tests use a synthetic company in `tests/fixtures/edgar/` (made-up numbers). Never put real figures from memory in fixtures or docs.
 - Text path (M3, ADR-11): embeddings and reranking run on CPU through fastembed (weights cached in `data/models/`, first use downloads them). Sections come from `text:` in `packs/finance/pack.yaml`. Bump `TEXT_PARSER_VERSION` (core, `ingest/text_pipeline.py`) or the pack's `text.parser_version` when parsing or chunking output changes.
-- Textual claims need a verbatim `quote` from a cited `chunk_` passage plus a support-judge pass; they may not state amounts (figures stay in numeric claims from `facts`).
+- Textual claims cite `chunk_` passages returned in the request and may not state amounts (figures stay in numeric claims from `facts`; user decision). They pass a code grounding check (proper nouns and key words in the passage), then a support judge whose quote code checks word for word. Proper nouns in `answer_text` must appear in a verified passage. The agent's own `quote` is optional but must be verbatim if given.
 - Migrations are forward-only numbered SQL files in `src/verified_rag/store/migrations/`. Never edit an applied one; add a new file (ADR-8, `docs/adr/0008-plain-sql-migrations.md`).
 - New ADRs go in `docs/adr/`, continuing from ADR-7 in the design doc.

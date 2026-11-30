@@ -13,6 +13,12 @@
 
 ---
 
+## ⭐ Start here: [The Story of VerifiedRAG](00-the-story.md)
+
+All milestones as one story, following one question about Nike from an empty database to a checked "why" answer. Read it first; the milestone docs below are the details.
+
+---
+
 ## Milestones
 
 | | Milestone | One sentence | Doc |
