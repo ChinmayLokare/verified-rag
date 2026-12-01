@@ -105,6 +105,7 @@ def load_evidence(
             entity_names=names(chunk),
             description=f"{chunk.entity_name} {chunk.doc_type} FY{chunk.fiscal_year},"
             f" {chunk.section_title or chunk.section}",
+            section=chunk.section,
         )
     for fact in facts.values():
         out[fact.ref] = Evidence(

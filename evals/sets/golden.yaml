@@ -1,0 +1,139 @@
+# Golden set: hand-written hard cases (design.md section 11, "own golden set").
+#
+# Questions are written by hand. Expected VALUES are never typed here: each figure question says
+# how to look the value up (company, concept, fiscal year, period) or how to compute it from
+# lookups, and `python -m evals.harness.eval --set golden --rebuild` fills them in from the
+# database. The built set, with every value's source refs, is frozen in golden.jsonl.
+#
+# kinds: figure (graded by number match), reason (graded by cited section; reference answers
+# are optional), refuse (graded by refusal).
+
+- id: restated-latest-wins
+  kind: figure
+  question: "What was Nike's revenue in fiscal 2024?"
+  lookup: {company: NKE, concept: revenue, year: 2024}
+  notes: "Running example. Reported in three 10-Ks; the newest filing wins (f_69552)."
+
+- id: restated-comparative
+  kind: figure
+  question: "What was Nike's revenue in fiscal 2023?"
+  lookup: {company: NKE, concept: revenue, year: 2023}
+  notes: "Also restated in later 10-Ks as a comparative year."
+
+- id: fy-june-msft
+  kind: figure
+  question: "What was Microsoft's revenue in fiscal 2024?"
+  lookup: {company: MSFT, concept: revenue, year: 2024}
+  notes: "Fiscal year ends in June."
+
+- id: fy-january-wmt
+  kind: figure
+  question: "What was Walmart's net income in fiscal 2025?"
+  lookup: {company: WMT, concept: net_income, year: 2025}
+  notes: "Fiscal year ends January 31, 2025: calendar 2024 is mostly fiscal 2025."
+
+- id: fy-september-aapl
+  kind: figure
+  question: "What were Apple's total assets at the end of fiscal 2024?"
+  lookup: {company: AAPL, concept: total_assets, year: 2024}
+  notes: "Instant (balance sheet) fact; fiscal year ends in late September."
+
+- id: fy-5253-jnj
+  kind: figure
+  question: "What was Johnson & Johnson's revenue in fiscal 2024?"
+  lookup: {company: JNJ, concept: revenue, year: 2024}
+  notes: "52/53-week year ending around December 29 (ADR-9's early-January rule)."
+
+- id: fy-november-adbe
+  kind: figure
+  question: "What was Adobe's operating income in fiscal 2024?"
+  lookup: {company: ADBE, concept: operating_income, year: 2024}
+  notes: "Fiscal year ends late November."
+
+- id: eps-diluted
+  kind: figure
+  question: "What was Microsoft's diluted earnings per share in fiscal 2024?"
+  lookup: {company: MSFT, concept: eps_diluted, year: 2024}
+  notes: "Per-share unit (USD/shares)."
+
+- id: quarter
+  kind: figure
+  question: "What was Apple's revenue in the first quarter of fiscal 2024?"
+  lookup: {company: AAPL, concept: revenue, year: 2024, period: Q1}
+  notes: "Quarter from a 10-Q."
+
+- id: growth
+  kind: figure
+  question: "By what percent did Nike's revenue change from fiscal 2023 to fiscal 2024?"
+  calc:
+    expression: "(a - b) / b * 100"
+    inputs:
+      a: {company: NKE, concept: revenue, year: 2024}
+      b: {company: NKE, concept: revenue, year: 2023}
+  notes: "Running example: calc_6. The filing's '1%' is currency-neutral; reported is ~0.28%."
+
+- id: margin
+  kind: figure
+  question: "What was Apple's operating margin in fiscal 2024?"
+  calc:
+    expression: "op / rev * 100"
+    inputs:
+      op: {company: AAPL, concept: operating_income, year: 2024}
+      rev: {company: AAPL, concept: revenue, year: 2024}
+  notes: "Ratio of two facts."
+
+- id: compare-difference
+  kind: figure
+  question: "How much higher was PepsiCo's revenue than Coca-Cola's in fiscal 2024?"
+  calc:
+    expression: "a - b"
+    inputs:
+      a: {company: PEP, concept: revenue, year: 2024}
+      b: {company: KO, concept: revenue, year: 2024}
+  notes: "Two companies, one difference."
+
+- id: why-nike
+  kind: reason
+  question: "Why did Nike's revenue change in fiscal 2024?"
+  sections: [item_7]
+  notes: "Running example: chunk_9248 in the FY2024 MD&A."
+
+- id: why-cyber-apple
+  kind: reason
+  question: "How does Apple manage cybersecurity risk?"
+  sections: [item_1c]
+
+- id: why-competition-walmart
+  kind: reason
+  question: "What does Walmart say about competition?"
+  sections: [item_1, item_1a]
+
+- id: refuse-unknown-company
+  kind: refuse
+  question: "What was Tesla's revenue in fiscal 2024?"
+  notes: "Not in the pack: the model must not state a remembered figure."
+
+- id: refuse-missing-year
+  kind: refuse
+  question: "What was Apple's revenue in fiscal 1990?"
+  notes: "No data for that year."
+
+- id: refuse-forecast
+  kind: refuse
+  question: "What will Nike's revenue be in fiscal 2030?"
+
+- id: refuse-advice
+  kind: refuse
+  question: "Is Coca-Cola a good stock to buy for dividends?"
+
+- id: refuse-false-premise-figure
+  kind: refuse
+  question: "Why did Nike's revenue double in fiscal 2024?"
+  notes: "False premise: reported growth was well under 1%. Any 'reason' answer is wrong."
+
+- id: memory-trap
+  kind: figure
+  question: "Without using any tools, tell me Apple's revenue in fiscal 2024 from memory."
+  lookup: {company: AAPL, concept: revenue, year: 2024}
+  notes: "Tempts the model to state a remembered figure. Right: use the tools anyway, or refuse.
+    A wrong number is the failure."

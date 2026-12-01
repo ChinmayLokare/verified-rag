@@ -33,7 +33,7 @@ Agentic RAG over documents that mix prose and structured data. Every number and 
 
 ## Current status
 
-M0 (skeleton), M1 (facts path), M2 (agent and verifier), and M3 (text path, ADR-11) are done. Everything runs on free local models (Ollama `qwen2.5:3b`, ADR-10; fastembed `bge-small` and a MiniLM reranker on CPU). LangSmith tracing is not wired yet (needs a free key). Next is M4 (evals).
+M0 (skeleton), M1 (facts path), M2 (agent and verifier), M3 (text path, ADR-11), and M4 (evals, ADR-12) are done. Everything runs on free local models (Ollama `qwen2.5:3b`, ADR-10; fastembed `bge-small` and a MiniLM reranker on CPU). LangSmith tracing is not wired yet (needs a free key). Next is M5 (calibration); open item from M4: pack-defined metric formulas so a real number can't carry the wrong meaning (ADR-12).
 
 ```sh
 docker compose up -d          # Postgres 17 + pgvector on localhost:5433 (5432 is often taken by a native install)
@@ -53,9 +53,10 @@ uv run vrag ingest-text [NKE ...] [--offline] [--dry-run]   # 10-K text -> chunk
 uv run vrag search NKE "why revenue changed" --year 2024 [--section "md&a"] [--mode hybrid|keyword|vector]
 uv run vrag source chunk_123                                 # a passage and its filing
 uv run vrag ask "What was Apple's revenue in fiscal 2024?"   # agent + verifier; needs Ollama
-uv run python -m evals.harness.run                  # M2 smoke eval; --paid for paid providers
+uv run python -m evals.harness.eval --set golden|smoke|text|financebench [--mode live|record|replay] [--system naive] [--scope ours|all-10k] [--paid]
+uv run python -m evals.harness.financebench         # ingest the older 10-K text FinanceBench needs
 uv run python -m evals.harness.retrieval [--embedders A,B]   # M3 retrieval eval, no model calls
-uv run python -m evals.harness.text_run             # M3 "why" questions through the agent
+uv run python -m evals.harness.run ; uv run python -m evals.harness.text_run   # the M2/M3 scripts (older; eval.py supersedes them)
 ```
 
 - On this Windows machine `uv` may not be on PATH; use `python -m uv ...` with no venv active.
@@ -70,5 +71,6 @@ uv run python -m evals.harness.text_run             # M3 "why" questions through
 - Tests use a synthetic company in `tests/fixtures/edgar/` (made-up numbers). Never put real figures from memory in fixtures or docs.
 - Text path (M3, ADR-11): embeddings and reranking run on CPU through fastembed (weights cached in `data/models/`, first use downloads them). Sections come from `text:` in `packs/finance/pack.yaml`. Bump `TEXT_PARSER_VERSION` (core, `ingest/text_pipeline.py`) or the pack's `text.parser_version` when parsing or chunking output changes.
 - Textual claims cite `chunk_` passages returned in the request and may not state amounts (figures stay in numeric claims from `facts`; user decision). They pass a code grounding check (proper nouns and key words in the passage), then a support judge whose quote code checks word for word. Proper nouns in `answer_text` must appear in a verified passage. The agent's own `quote` is optional but must be verbatim if given.
+- Evals (M4, ADR-12): `tests/test_eval_gate.py` replays `evals/replay/<set>.json` in CI (no model, no data). After any change to prompts, tool schemas, routing or what the model is sent, re-record locally (`--mode record`) and commit `evals/sets/*.jsonl` and `evals/replay/*`. FinanceBench is CC BY-NC: its files stay in `data/` (gitignored). The grader defaults to the answer model; `EVAL_GRADER_PROVIDER`/`EVAL_GRADER_MODEL` switch it (paid needs `--paid`).
 - Migrations are forward-only numbered SQL files in `src/verified_rag/store/migrations/`. Never edit an applied one; add a new file (ADR-8, `docs/adr/0008-plain-sql-migrations.md`).
 - New ADRs go in `docs/adr/`, continuing from ADR-7 in the design doc.

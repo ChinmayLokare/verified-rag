@@ -422,3 +422,35 @@ def test_invented_year_filter_is_dropped(
     model = ScriptedModel(steps=[search, capture])
     ask("Why did Example Corp's net sales increase?", settings, model=model, conn=conn, text=tools)
     assert '"passages":[{' in seen[0]
+
+
+def test_a_database_timeout_becomes_a_refusal_not_a_crash(db: tuple[Settings, Any]) -> None:
+    """FinanceBench run: a statement timeout while loading evidence crashed the whole eval."""
+    import psycopg
+
+    from verified_rag.agent.ask import AskHooks
+
+    settings, (conn, _, _) = db
+
+    def broken_loader(inner: Any) -> Any:
+        def load(refs: list[str]) -> Any:
+            raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+        return load
+
+    model = ScriptedModel(
+        steps=[
+            *_lookup_steps(0, 0),
+            submit("Example Corp's revenue in fiscal 2024 was 1,200 USD.", "Revenue was 1,200 USD"),
+        ]
+    )
+    out = ask(
+        "What was Example Corp's revenue in fiscal 2024?",
+        settings,
+        model=model,
+        conn=conn,
+        hooks=AskHooks(wrap_evidence=broken_loader),
+    )
+    assert out.status == "refused"
+    assert out.refusal_reason is not None
+    assert "verifier could not run" in out.refusal_reason

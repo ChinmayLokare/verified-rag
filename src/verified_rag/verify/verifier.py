@@ -83,6 +83,7 @@ class Passage:
     years: frozenset[int]  # the document's fiscal year and years written in the passage
     entity_names: frozenset[str]
     description: str  # e.g. "NIKE, Inc. 10-K FY2024, Item 7. Management's Discussion..."
+    section: str | None = None  # pack section name, e.g. "item_7"
 
 
 AnyEvidence = Evidence | Passage
@@ -200,6 +201,9 @@ def _check_numeric(check: ClaimCheck, cited: list[AnyEvidence], answer_text: str
     numbers = find_numbers(check.claim.text)
     if not any(not n.is_year for n in numbers):
         check.reasons.append("a numeric claim must state a number")
+    problem = percent_problem(check.claim.text)
+    if problem:
+        check.reasons.append(problem)
     years = frozenset[int]().union(*(e.years for e in values))
     _check_numbers(numbers, values, years, check.reasons, "the claim")
     names = frozenset[str]().union(*(e.entity_names for e in values))
@@ -294,6 +298,68 @@ def _stem(word: str) -> str:
     return _POSSESSIVE.sub("", word.lower()).strip("'-&")[:5]
 
 
+_PERCENT_WORD = re.compile(r"%|\bper ?cent(age)?s?\b", re.IGNORECASE)
+
+
+def percent_problem(text: str) -> str | None:
+    """A text that talks about a percentage must state one: "COGS % margin was $15.4 billion"
+    presents a dollar figure as a percentage."""
+    if _PERCENT_WORD.search(text) and not any(n.percent for n in find_numbers(text)):
+        return "mentions a percentage but states none; a dollar figure isn't a percentage"
+    return None
+
+
+def _content_words(text: str, names: Collection[str]) -> list[str]:
+    name_words = {_POSSESSIVE.sub("", w.lower()) for n in names for w in _WORD.findall(n)}
+    return [
+        w
+        for w in _WORD.findall(text)
+        if len(w) >= 4
+        and w.lower() not in _STOPWORDS
+        and _POSSESSIVE.sub("", w.lower()) not in name_words
+    ]
+
+
+def coverage_problem(
+    answer_text: str, claims: Collection[str], names: Collection[str]
+) -> str | None:
+    """The answer prose must say what the checked claims say, not more.
+
+    At least ``MIN_OVERLAP`` of its content words must appear in the claims. Otherwise the prose
+    can assert something no claim supports ("AMD did not report customer concentration" over
+    claims about supply chains and employee surveys).
+    """
+    content = _content_words(answer_text, names)
+    if not content:
+        return None
+    claim_stems = {_stem(w) for c in claims for w in _WORD.findall(c)}
+    found = sum(1 for w in content if _stem(w) in claim_stems)
+    if found / len(content) < MIN_OVERLAP:
+        missing = sorted({w for w in content if _stem(w) not in claim_stems})[:6]
+        return (
+            "the answer text says things no checked claim says"
+            f" ({found}/{len(content)} words covered; not covered: {', '.join(missing)})"
+        )
+    return None
+
+
+def question_problem(question: str, answer_text: str, names: Collection[str]) -> str | None:
+    """Specific names in a reason question must be addressed by the answer.
+
+    "What does Microsoft say about its plans to build a base on the Moon?" answered with
+    Microsoft's mission statement passes every claim check (the quote is real) yet answers a
+    different question. If "Moon" never appears in the answer, refuse.
+    """
+    name_words = {_POSSESSIVE.sub("", w.lower()) for n in names for w in _WORD.findall(n)}
+    answer = answer_text.lower()
+    for term in proper_terms(question):
+        low = term.lower()
+        if low in name_words or low in _STOPWORDS or low in answer:
+            continue
+        return f"the answer doesn't address {term!r} from the question"
+    return None
+
+
 def grounding_problem(claim: str, passage: str, names: Collection[str]) -> str | None:
     """A code check that a textual claim's key words come from the passage. None if they do.
 
@@ -338,7 +404,9 @@ def verify(
     seen_refs: Collection[str],
     judge: SupportJudge | None = None,
     accept_partial: bool = False,
+    question: str | None = None,
 ) -> VerificationResult:
+    """``question`` (reason questions only): its specific names must be addressed."""
     checks: list[ClaimCheck] = []
     for claim in draft.claims:
         check = ClaimCheck(claim, ok=False)
@@ -368,5 +436,18 @@ def verify(
             low = term.lower()
             if low not in name_words and low not in _STOPWORDS and low not in texts:
                 answer_problems.append(f"{term!r} in the answer text isn't in any cited passage")
+    problem = percent_problem(draft.answer_text)
+    if problem:
+        answer_problems.append(f"the answer text {problem}")
+    if question is not None and checks and all(c.ok for c in checks):
+        names = frozenset[str]().union(*(e.entity_names for e in verified))
+        problem = question_problem(question, draft.answer_text, names)
+        if problem:
+            answer_problems.append(problem)
+    if checks and all(c.ok for c in checks):
+        names = frozenset[str]().union(*(e.entity_names for e in verified))
+        problem = coverage_problem(draft.answer_text, [c.claim.text for c in checks], names)
+        if problem:
+            answer_problems.append(problem)
     ok = bool(checks) and all(c.ok for c in checks) and not answer_problems
     return VerificationResult(ok=ok, checks=checks, answer_problems=answer_problems)

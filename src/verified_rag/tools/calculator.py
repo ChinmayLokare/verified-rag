@@ -189,18 +189,46 @@ def evaluate(expression: str, operands: Mapping[str, Operand]) -> Evaluated:
         raise CalculationError("expression too complex")
 
     evaluator = _Evaluator(expression.strip(), operands)
-    with localcontext() as ctx:
-        ctx.prec = PRECISION
-        ctx.traps[DivisionByZero] = True
-        ctx.traps[InvalidOperation] = True
-        try:
-            result = evaluator.eval(tree)
-        except (DivisionByZero, InvalidOperation, OverflowError) as exc:
-            raise CalculationError(f"arithmetic error: {exc.__class__.__name__}") from exc
+    result = _run(evaluator, tree)
 
     unused = set(operands) - evaluator.used
     if unused:
         raise CalculationError(f"inputs not used in the expression: {sorted(unused)}")
     if result.literal:
         raise CalculationError("expression uses no inputs; constants alone are not evidence")
+    _check_inputs_matter(expression.strip(), tree, operands, result.value)
     return Evaluated(result.value, format_unit(result.dims), result.period_type)
+
+
+def _run(evaluator: "_Evaluator", tree: ast.Expression) -> "_Value":
+    with localcontext() as ctx:
+        ctx.prec = PRECISION
+        ctx.traps[DivisionByZero] = True
+        ctx.traps[InvalidOperation] = True
+        try:
+            return evaluator.eval(tree)
+        except (DivisionByZero, InvalidOperation, OverflowError) as exc:
+            raise CalculationError(f"arithmetic error: {exc.__class__.__name__}") from exc
+
+
+def _check_inputs_matter(
+    expression: str, tree: ast.Expression, operands: Mapping[str, Operand], value: Decimal
+) -> None:
+    """Every input must change the result when it changes.
+
+    "(a + b) / (a + b) * 100" is 100 whatever the figures are: it computes nothing, yet every
+    number in it would verify. Nudge each input by 10% and recompute; if the result doesn't
+    move, the expression doesn't really use that input.
+    """
+    for name, operand in operands.items():
+        nudged = operand.value * Decimal("1.1") if operand.value != 0 else Decimal(1)
+        changed = dict(operands)
+        changed[name] = Operand(operand.ref, nudged, operand.unit, operand.period_type)
+        try:
+            other = _run(_Evaluator(expression, changed), tree).value
+        except CalculationError:
+            continue  # e.g. a nudge that divides by zero: the input clearly matters
+        if other == value:
+            raise CalculationError(
+                f"the result doesn't depend on input {name!r} ({operand.ref}); check the expression"
+            )

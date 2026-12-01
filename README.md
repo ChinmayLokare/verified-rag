@@ -67,36 +67,25 @@ flowchart LR
 
 All from the eval harness ([evals/](evals/)) on **free local models**: `qwen2.5:3b` via Ollama for the agent; `bge-small-en-v1.5` embeddings and a MiniLM cross-encoder reranker on CPU. Raw summaries are in [evals/results/](evals/results/).
 
-**Figure questions** (20 generated from the database: 16 answerable, 4 that should be refused):
+**VerifiedRAG vs. a naive RAG baseline** (same questions, same model, same grading; the baseline embeds the question, takes the top 5 passages and answers from them, with no tools or verifier):
 
-| Run | Coverage (answered ÷ answerable) | Wrong-answer rate | Correct refusals |
-|---|---|---|---|
-| Baseline | 19% (3/16) | **0%** | 4/4 |
-| Tools redesigned for small models ([ADR-10](docs/adr/0010-local-model-and-name-based-tools.md)) | 75% (12/16) | **0%** | 4/4 |
-| With question routing (M3) | **81% (13/16)** | **0%** | 4/4 |
+| Question set | VerifiedRAG: correct / wrong / answered | Naive RAG: correct / wrong / answered |
+|---|---|---|
+| Golden (21 hand-written hard cases) | 9 / **0** / 10, trick questions refused 5/5 | 4 / 3 / 10, refused 2/5 |
+| Smoke (20 generated from the data) | 13 / **0** / 13, refusals 4/4 | 2 / 6 / 8, refusals 3/4 |
+| [FinanceBench](https://huggingface.co/datasets/PatronusAI/financebench) (39 10-K questions on our companies) | 4 / **1** / 5 | 1 / 12 / 13 |
+| **Wrong-answer rate, all answered** | **3.4% (1 of 29)** | **68% (21 of 31)** |
 
-**Retrieval** (100 template questions over 10 companies; a hit means a top passage is from the right 10-K section):
+Both systems answer about as often; VerifiedRAG is right when it answers. Its one wrong FinanceBench answer reports income growth as a "margin change": a real number with the wrong meaning ([ADR-12](docs/adr/0012-eval-harness-and-replay-gate.md)). FinanceBench also found four other ways a verified answer could be wrong, each now blocked by a code check. Coverage is low on hard questions because the 3B model often can't produce a verifiable answer, and the system refuses instead of guessing. These are small sets; counts are shown alongside rates.
 
-| Retriever | hit@1 | hit@4 | MRR |
-|---|---|---|---|
-| Keyword | 0.49 | 0.84 | 0.66 |
-| Vector | 0.87 | 0.98 | 0.92 |
-| Hybrid + reranker | 0.86 | **0.99** | **0.92** |
-
-**"Why" questions through the agent** (8 answerable, plus 2 with false premises such as "Why did J&J stop selling in Antarctica?"):
-
-| Run | Wrong answers | False premises refused | Answered |
-|---|---|---|---|
-| First run | 1 | 1/2 | 2/8 |
-| After adding code grounding checks ([ADR-11](docs/adr/0011-text-path.md)) | **0** | **2/2** | 3/8 |
-
-The first run's wrong answer came from a false-premise question that the small support judge approved. A code check (every name in the answer must appear in a cited passage) now blocks it whatever the judge says. When the small model can't produce a verifiable answer, the system refuses instead of answering wrongly, which is what keeps coverage low for "why" questions. These are small eval sets; larger benchmarks are next on the roadmap.
+**Retrieval** (100 template questions over 10 companies; a hit means a top passage is from the right 10-K section): hybrid search plus reranker reaches **0.99 hit@4** (keyword only 0.84, vector only 0.98).
 
 ## Engineering practices
 
 - **Safety by design:** bound SQL parameters only, least-privilege database role, retrieved text labeled as untrusted content (a prompt-injection boundary), no secrets in the repo.
-- **Testing:** 203 tests, including integration tests against a real Postgres. Agent tests run on a scripted fake model, so the suite is deterministic and makes no paid API calls.
-- **Evals as regression checks:** a re-runnable harness that measures coverage and wrong-answer rate whenever prompts, models or tools change.
+- **Testing:** 247 tests, including integration tests against a real Postgres. Agent tests run on a scripted fake model, so the suite is deterministic and makes no paid API calls.
+- **Evals in CI, for free:** a record-and-replay harness stores every model reply and tool result from a local run; CI replays them through the real agent and verifier code (about 9 s, no model, no cost) and fails if answers get worse. A test proves the gate catches a deliberately broken verifier.
+- **Red-team suite in CI:** a scripted *compromised* model tries prompt injection, SQL and code in tool arguments, and figures from memory; every case is blocked by a code defense (OWASP LLM01/05/06/09).
 - **CI:** Ruff lint and format checks, strict Pyright, and pytest against a Postgres service on every push to `main` and every pull request.
 - **Docs:** a [design doc](docs/design.md), [architecture decision records](docs/adr/), and a [code map](docs/code-map.md) whose diagrams are kept in sync with the code.
 - **Pluggable domains:** all finance knowledge (concepts, units, connector, prompt) lives in [packs/finance/](packs/finance/), not in the core code.
@@ -113,8 +102,8 @@ Python 3.12 · LangGraph · LangChain · Ollama (local) / Claude (optional) · f
 | ✅ | **M1** Facts path | SEC XBRL → normalized facts → query templates + calculator |
 | ✅ | **M2** Agent + verifier | LangGraph agent, deterministic verifier, refusal path, eval harness |
 | ✅ | **M3** Text path | 10-K text → sections → chunks; hybrid search + reranker; text claims checked against their passages |
-| 🚧 | **M4** Evals | FinanceBench, golden set, tracing, CI quality gate |
-| ⏳ | **M5** Calibration | Confidence score and refusal threshold |
+| ✅ | **M4** Evals | FinanceBench, golden set, naive baseline, replay CI gate, red team |
+| 🚧 | **M5** Calibration | Confidence score, refusal threshold, pack metric formulas |
 | ⏳ | **M6** Production | AWS (Terraform), auth, MCP server, web UI |
 
 ## Quickstart
@@ -137,9 +126,9 @@ uv run vrag search NKE "why revenue changed" --year 2024   # hybrid search, no A
 ollama pull qwen2.5:3b
 uv run vrag ask "What was Nike's revenue in fiscal 2024?"
 uv run vrag ask "How exposed is Coca-Cola to changes in interest rates?"
-uv run python -m evals.harness.run                   # figure-question eval
+uv run python -m evals.harness.eval --set golden --mode replay   # replayed eval, no model needed
+uv run python -m evals.harness.eval --set golden --system naive  # the naive RAG baseline
 uv run python -m evals.harness.retrieval             # retrieval eval (no model calls)
-uv run python -m evals.harness.text_run              # "why"-question eval
 ```
 
 ## Project layout
@@ -154,6 +143,6 @@ src/verified_rag/
   text/      HTML parsing, sectioning, chunking, embeddings, hybrid search
   packs/     domain-pack interface and loader
 packs/finance/   SEC connector, concepts, units, 10-K sections, prompt
-evals/           question generation, grading, runs
+evals/           question sets, runner, record/replay, grading, naive baseline
 docs/            design, ADRs, code map
 ```

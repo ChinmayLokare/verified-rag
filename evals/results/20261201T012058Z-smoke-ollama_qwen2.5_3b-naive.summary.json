@@ -1,0 +1,40 @@
+{
+  "set": "smoke",
+  "system": "naive",
+  "mode": "live",
+  "model": "ollama:qwen2.5:3b",
+  "grader": "ollama:qwen2.5:3b",
+  "questions": 20,
+  "stale": 0,
+  "answerable": 16,
+  "answered": 8,
+  "correct": 2,
+  "partial": 0,
+  "wrong": 7,
+  "wrong_section": 0,
+  "coverage": 0.5,
+  "wrong_answer_rate": 0.75,
+  "correct_refusals": "3/4",
+  "grades": {
+    "correct": 2,
+    "correct_refusal": 3,
+    "refused": 8,
+    "wrong": 6,
+    "wrong_answered": 1
+  },
+  "by_kind": {
+    "figure": {
+      "refused": 8,
+      "wrong": 6,
+      "correct": 2
+    },
+    "refuse": {
+      "correct_refusal": 3,
+      "wrong_answered": 1
+    }
+  },
+  "latency_p50_s": 8.4,
+  "latency_p95_s": 17.3,
+  "cost_usd": 0.0,
+  "minutes": 3.4
+}

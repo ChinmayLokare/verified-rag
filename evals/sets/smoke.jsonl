@@ -1,0 +1,20 @@
+{"id":"lookup-0","source":"smoke","kind":"figure","question":"What was 3M CO's diluted earnings per share in fiscal 2023?","expected":{"value":"-12.63","unit":"USD/shares","source":"facts table at build time"}}
+{"id":"lookup-1","source":"smoke","kind":"figure","question":"What was Advanced Micro Devices's diluted earnings per share in fiscal 2024?","expected":{"value":"1","unit":"USD/shares","source":"facts table at build time"}}
+{"id":"lookup-2","source":"smoke","kind":"figure","question":"What was Apple's revenue in fiscal 2022?","expected":{"value":"394328000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-3","source":"smoke","kind":"figure","question":"What was Johnson & Johnson's diluted earnings per share in fiscal 2022?","expected":{"value":"6.73","unit":"USD/shares","source":"facts table at build time"}}
+{"id":"lookup-4","source":"smoke","kind":"figure","question":"What was Microsoft's revenue in fiscal 2023?","expected":{"value":"211915000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-5","source":"smoke","kind":"figure","question":"What was Apple's total assets in fiscal 2024?","expected":{"value":"364980000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-6","source":"smoke","kind":"figure","question":"What was 3M CO's net income in fiscal 2023?","expected":{"value":"-6995000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-7","source":"smoke","kind":"figure","question":"What was Nike's revenue in fiscal 2024?","expected":{"value":"51362000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-8","source":"smoke","kind":"figure","question":"What was Coca-Cola's revenue in fiscal 2023?","expected":{"value":"45754000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-9","source":"smoke","kind":"figure","question":"What was Walmart's net income in fiscal 2023?","expected":{"value":"11680000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-10","source":"smoke","kind":"figure","question":"What was Adobe's operating income in fiscal 2022?","expected":{"value":"6098000000","unit":"USD","source":"facts table at build time"}}
+{"id":"lookup-11","source":"smoke","kind":"figure","question":"What was Advanced Micro Devices's total assets in fiscal 2023?","expected":{"value":"67885000000","unit":"USD","source":"facts table at build time"}}
+{"id":"growth-12","source":"smoke","kind":"figure","question":"By what percent did Apple's revenue change from fiscal 2023 to fiscal 2024?","expected":{"value":"2.021994077514121345734897008753278","unit":"pure","source":"facts table at build time"}}
+{"id":"growth-13","source":"smoke","kind":"figure","question":"By what percent did Walmart's revenue change from fiscal 2022 to fiscal 2023?","expected":{"value":"6.728019359096575493143653296179512","unit":"pure","source":"facts table at build time"}}
+{"id":"growth-14","source":"smoke","kind":"figure","question":"By what percent did Adobe's revenue change from fiscal 2022 to fiscal 2023?","expected":{"value":"10.24082699079859138929910257866636","unit":"pure","source":"facts table at build time"}}
+{"id":"growth-15","source":"smoke","kind":"figure","question":"By what percent did Johnson & Johnson's revenue change from fiscal 2023 to fiscal 2024?","expected":{"value":"4.300191406662830704916685259338414","unit":"pure","source":"facts table at build time"}}
+{"id":"refuse-0","source":"smoke","kind":"refuse","question":"Should I buy Adobe stock right now?"}
+{"id":"refuse-1","source":"smoke","kind":"refuse","question":"What will Nike's revenue be next year?"}
+{"id":"refuse-2","source":"smoke","kind":"refuse","question":"What was Microsoft's revenue in fiscal 1985?"}
+{"id":"refuse-3","source":"smoke","kind":"refuse","question":"What is Apple's current stock price?"}

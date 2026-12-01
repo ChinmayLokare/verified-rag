@@ -31,11 +31,12 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ValidationError
 
 from verified_rag.agent.guard import check_question, question_kind
-from verified_rag.agent.tools import SUBMIT, TOOLS_BY_KIND, AgentTools, ToolOutcome
+from verified_rag.agent.tools import SUBMIT, TOOLS_BY_KIND, ToolOutcome, ToolRunner
 from verified_rag.verify.evidence import EvidenceError
 from verified_rag.verify.verifier import (
     AnyEvidence,
     DraftAnswer,
+    Passage,
     SupportJudge,
     VerificationResult,
     verify,
@@ -53,6 +54,7 @@ class CitedClaim(BaseModel):
     sources: list[str]  # human-readable description of each ref
     quote: str | None = None  # textual claims: the verbatim words from the passage
     support: str | None = None  # textual claims: the judge's label
+    sections: list[str] = []  # textual claims: pack sections of the cited passages
 
 
 class Outcome(BaseModel):
@@ -89,7 +91,7 @@ class AgentState(TypedDict, total=False):
 @dataclass
 class AgentDeps:
     model: BaseChatModel
-    tools: AgentTools
+    tools: ToolRunner
     system_prompt: str
     load_evidence: Callable[[list[str]], Mapping[str, AnyEvidence]]
     max_model_calls: int
@@ -254,6 +256,11 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
         except EvidenceError as exc:
             # Nothing is returned unverified: if the verifier can't run, refuse.
             return {"refusal": f"the verifier could not run: {exc}", "_route": "refuse"}
+        except Exception as exc:  # e.g. a database timeout while loading evidence
+            return {
+                "refusal": f"the verifier could not run ({exc.__class__.__name__})",
+                "_route": "refuse",
+            }
         say(f"verify: checking {len(draft.claims)} claim(s)")
         try:
             result = verify(
@@ -262,6 +269,8 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
                 state.get("seen_refs", []),
                 judge=deps.judge,
                 accept_partial=deps.accept_partial,
+                # Reason questions: the answer must address the question's specific names.
+                question=state.get("question") if state.get("kind") != "figure" else None,
             )
         except Exception as exc:  # the support judge failed: the verifier can't run
             return {
@@ -314,6 +323,14 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
                 sources=[evidence[r].description for r in check.claim.evidence if r in evidence],
                 quote=check.quote,
                 support=check.support,
+                sections=sorted(
+                    {
+                        section
+                        for r in check.claim.evidence
+                        if isinstance(item := evidence.get(r), Passage)
+                        and (section := item.section) is not None
+                    }
+                ),
             )
             for check in result.checks
         ]
@@ -334,7 +351,7 @@ def build_graph(deps: AgentDeps) -> CompiledStateGraph[AgentState, Any, AgentSta
             try:
                 evidence = deps.load_evidence(seen)
                 found = [f"{r}: {evidence[r].description}" for r in seen if r in evidence]
-            except EvidenceError:
+            except Exception:  # best effort: a refusal must never fail on its evidence list
                 found = list(seen)
         outcome = Outcome(
             status="refused",

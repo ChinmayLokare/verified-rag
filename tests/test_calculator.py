@@ -82,3 +82,22 @@ def test_rejections(expr: str, operands: dict[str, Operand], message: str) -> No
 @pytest.mark.parametrize("unit", ["USD", "USD/shares", "pure", "shares", "USD*shares/EUR"])
 def test_unit_round_trip(unit: str) -> None:
     assert format_unit(parse_unit(unit)) == unit
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["(a + b) / (a + b) * 100", "a - a + b", "a / a"],
+)
+def test_expressions_that_ignore_an_input_are_rejected(expression: str) -> None:
+    """FinanceBench: the model built (a+b+c)/(a+b+c)*100 = 100% for 'COGS as % of revenue'."""
+    from decimal import Decimal as D
+
+    from verified_rag.tools.calculator import Operand, evaluate
+
+    ops = {
+        "a": Operand("f_1", D("10"), "USD", "duration"),
+        "b": Operand("f_2", D("20"), "USD", "duration"),
+    }
+    used = {k: v for k, v in ops.items() if k in expression}
+    with pytest.raises(CalculationError, match="doesn't depend on input"):
+        evaluate(expression, used)

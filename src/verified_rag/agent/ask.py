@@ -4,6 +4,7 @@
 
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
@@ -15,7 +16,7 @@ from verified_rag.agent.graph import AgentDeps, Outcome, build_graph
 from verified_rag.agent.judge import ModelSupportJudge
 from verified_rag.agent.models import ModelConfigError, build_chat_model
 from verified_rag.agent.prompts import system_prompt
-from verified_rag.agent.tools import AgentTools, TextTools
+from verified_rag.agent.tools import AgentTools, TextTools, ToolRunner
 from verified_rag.config import Settings
 from verified_rag.packs.interface import SectionSpec
 from verified_rag.packs.loader import load_pack
@@ -24,6 +25,16 @@ from verified_rag.text.models import Embedder, FastEmbedder, FastReranker, Reran
 from verified_rag.text.search import SearchConfig
 from verified_rag.verify.evidence import load_evidence
 from verified_rag.verify.verifier import AnyEvidence, SupportJudge
+
+EvidenceLoader = Callable[[list[str]], Mapping[str, AnyEvidence]]
+
+
+@dataclass
+class AskHooks:
+    """Wrap the data side of one request, e.g. to record or replay it in evals."""
+
+    wrap_tools: Callable[[ToolRunner], ToolRunner] | None = None
+    wrap_evidence: Callable[[EvidenceLoader], EvidenceLoader] | None = None
 
 
 def text_tools(settings: Settings, sections: tuple[SectionSpec, ...]) -> TextTools:
@@ -53,6 +64,7 @@ def ask(
     progress: Callable[[str], None] | None = None,
     text: TextTools | None = None,
     judge: SupportJudge | None = None,
+    hooks: AskHooks | None = None,
 ) -> Outcome:
     """Answer ``question`` with a verified answer or a refusal. Never raises for model failures."""
     started = time.monotonic()
@@ -74,13 +86,20 @@ def ask(
         if text_path is None and pack.spec.text is not None:
             text_path = text_tools(settings, pack.spec.text.sections)
 
+        runner: ToolRunner = AgentTools(
+            db, pack.spec.id, limits, request_id=None, text=text_path, question=question
+        )
+        loader: EvidenceLoader = evidence
+        if hooks is not None and hooks.wrap_tools is not None:
+            runner = hooks.wrap_tools(runner)
+        if hooks is not None and hooks.wrap_evidence is not None:
+            loader = hooks.wrap_evidence(loader)
+
         deps = AgentDeps(
             model=chat,
-            tools=AgentTools(
-                db, pack.spec.id, limits, request_id=None, text=text_path, question=question
-            ),
+            tools=runner,
             system_prompt=system_prompt(pack.spec.display_name, pack.prompt),
-            load_evidence=evidence,
+            load_evidence=loader,
             max_model_calls=settings.agent_max_model_calls,
             timeout_s=settings.agent_timeout_s,
             max_cost_usd=settings.agent_max_cost_usd,
@@ -102,6 +121,12 @@ def ask(
             return Outcome(
                 status="refused",
                 refusal_reason=f"the answer model is unavailable ({exc.__class__.__name__})",
+                elapsed_s=time.monotonic() - started,
+            )
+        except psycopg.Error as exc:  # never crash on the data side: refuse instead
+            return Outcome(
+                status="refused",
+                refusal_reason=f"the database is unavailable ({exc.__class__.__name__})",
                 elapsed_s=time.monotonic() - started,
             )
         outcome = final.get("outcome")

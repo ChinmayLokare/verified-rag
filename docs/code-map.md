@@ -2,7 +2,7 @@
 
 How the code fits together: packages, classes, functions, and the calls between them. This file is updated in the same change as the code it describes (rule in [CLAUDE.md](../CLAUDE.md)). For *why* things are designed this way, see [design.md](design.md).
 
-**Last updated:** M3 (text path).
+**Last updated:** M4 (evals).
 
 ## Legend
 
@@ -44,7 +44,9 @@ flowchart TD
 
     agent["agent<br/>graph, tools, guard, judge, ask"]:::built
     verify["verify<br/>numbers, verifier, evidence"]:::built
-    evals["evals/harness<br/>smoke, retrieval, text evals"]:::built
+    evals["evals/harness<br/>sets, eval runner, replay,<br/>grading, FinanceBench"]:::built
+    baseline["evals/baseline<br/>naive RAG"]:::built
+    gate["tests/test_eval_gate<br/>CI replay gate"]:::built
     ollama[("Ollama (local model)")]:::ext
     fastembed[("fastembed / ONNX<br/>embedder + reranker (local)")]:::ext
     obs["observability<br/>LangSmith tracing (M2, pending key)"]:::planned
@@ -78,6 +80,9 @@ flowchart TD
     evals --> agent
     evals --> verify
     evals --> text
+    baseline --> text
+    evals --> baseline
+    gate --> evals
     ingest --> text
     text --> store
     text --> fastembed
@@ -304,7 +309,8 @@ classDiagram
     }
     class TextSearchParams {
         <<pydantic>>
-        +entity_id, query, embedding
+        +entity_id or None  (None: naive baseline only)
+        +query, embedding
         +fiscal_year, sections
         +mode: hybrid, keyword, vector
         keyword + vector ranks fused by RRF in SQL
@@ -366,6 +372,7 @@ classDiagram
         +parse_unit(unit) Dims
         +format_unit(dims) str
         -_Evaluator  ast whitelist
+        -_check_inputs_matter()  every input must move the result
     }
     class Operand {
         <<dataclass>>
@@ -478,7 +485,7 @@ classDiagram
     }
     class text_pipeline {
         <<module>>
-        +ingest_text(conn, pack, ctx, embedder, entities, progress) TextIngestReport
+        +ingest_text(conn, pack, ctx, embedder, entities, progress, fiscal_years) TextIngestReport
         +context_header(row, fiscal_year, section_title) str
         +text_parser_version(spec) str
         -_one(...)  fetch, hash, skip if unchanged
@@ -530,8 +537,18 @@ classDiagram
 
     class ask {
         <<module>>
-        +ask(question, settings, pack_id, model, conn, progress, text, judge) Outcome
+        +ask(question, settings, pack_id, model, conn, progress, text, judge, hooks) Outcome
         +text_tools(settings, sections) TextTools
+    }
+    class AskHooks {
+        <<dataclass>>
+        +wrap_tools(ToolRunner) ToolRunner
+        +wrap_evidence(EvidenceLoader) EvidenceLoader
+        evals record and replay through these
+    }
+    class ToolRunner {
+        <<protocol>>
+        +run(name, args) ToolOutcome
     }
     class judge {
         <<module>>
@@ -618,6 +635,8 @@ classDiagram
         +normalize_quote(text) str
         +grounding_problem(claim, passage, names) str or None
         +proper_terms(text) list
+        +percent_problem(text) str or None
+        +coverage_problem(answer_text, claims, names) str or None
     }
     class DraftAnswer {
         <<pydantic>>
@@ -629,6 +648,7 @@ classDiagram
         +ref: chunk_N
         +text: str
         +years, entity_names, description
+        +section: str
     }
     class SupportJudge {
         <<protocol>>
@@ -675,6 +695,9 @@ classDiagram
     judge ..|> SupportJudge
     ask --> judge
     ask --> TextTools
+    ask --> AskHooks
+    AgentTools ..|> ToolRunner
+    AgentDeps --> ToolRunner : tools
     AgentTools --> TextTools : search_text
     TextTools --> search_module : search_passages()
     models ..> ChatOllama : builds
@@ -701,7 +724,7 @@ classDiagram
         +main(argv) int
         -_migrate(settings, status)
         -_ingest(settings, args)
-        -_ingest_text(settings, args)  ingest-text [--dry-run]
+        -_ingest_text(settings, args)  ingest-text [--dry-run] [--fiscal-years]
         -_query(conn, settings, args)
         -_search(conn, settings, args, limits)  search
         -_print_passage(row, full)
@@ -729,6 +752,7 @@ classDiagram
         +embedding_model, reranker_model, model_cache_dir
         +search_candidates, search_rerank_pool, search_top_k
         +verify_text_judge
+        +eval_grader_provider, eval_grader_model
     }
     class migrate {
         <<module>>
@@ -795,6 +819,105 @@ classDiagram
     class search {
         <<module>>
         see 2b+
+    }
+```
+
+### 2e. Evals (M4)
+
+`evals/` is not part of the served system. It drives `agent.ask` through `AskHooks`, so a recorded run can be replayed without a model or data.
+
+```mermaid
+classDiagram
+    direction LR
+
+    class eval {
+        <<module>>
+        +run_eval(set_name, mode, settings, scope, rebuild, limit, system) EvalRun
+        +grade(question, outcome, grader) grade, detail
+        +replay_hooks(store, mode, question) AskHooks
+        +write_results(run, scope) Path
+        +main(argv)  python -m evals.harness.eval
+    }
+    class EvalRun {
+        <<dataclass>>
+        +results: list~QuestionResult~
+        +summary() dict  coverage, wrong-answer rate, latency, cost
+    }
+    class sets {
+        <<module>>
+        EvalQuestion, Expected
+        +save_set(path, questions)
+        +load_set(path) list
+    }
+    class build {
+        <<module>>
+        +build_smoke(conn, pack, limits)
+        +build_text(conn, pack)
+        +build_golden(conn, pack, limits)  values from facts
+        +build_financebench(raw_dir, pack, scope)
+    }
+    class financebench {
+        <<module>>
+        +download(raw_dir) Path
+        +load(path, spec, scope) FinanceBenchSubset
+        +needed_filings(subset) dict
+        +prepare(scope)  ingest the 10-K text it needs
+    }
+    class replay {
+        <<module>>
+        ReplayStore  model, tool, evidence, judge, grader
+        ReplayChatModel  BaseChatModel
+        ReplayTools  ToolRunner
+        replay_evidence(inner, store, mode)
+        ReplayJudge, ReplayGrader
+        ReplayMiss
+    }
+    class grade_mod {
+        <<module>>
+        evals.harness.grade
+        +grade_figure(answer, value, unit, tolerance) bool
+        +grade_reason_by_sections(cited, expected)
+    }
+    class grader {
+        <<module>>
+        ModelAnswerGrader(model)  structured output
+        +build_grader(settings)
+        +grader_settings(settings) Settings
+    }
+    class naive {
+        <<module>>
+        evals.baseline.naive
+        +naive_answer(question, conn, chat, embedder, pack_id, limits) Outcome
+    }
+    class test_eval_gate {
+        <<module>>
+        replays golden, smoke, text in CI
+        fails if wrong rises or correct falls
+    }
+
+    eval --> sets
+    eval --> build
+    eval --> replay
+    eval --> grade_mod
+    eval --> grader
+    eval --> naive : --system naive
+    eval --> ask_m : agent.ask(hooks)
+    build --> financebench
+    build --> templates_m : expected values
+    naive --> search_m : vector top-k, every company
+    test_eval_gate --> eval : run_eval(mode=replay)
+
+    class ask_m {
+        <<module>>
+        agent.ask, see 2c
+    }
+    class templates_m {
+        <<module>>
+        store.templates, see 2b
+    }
+    class search_m {
+        <<module>>
+        text.search, see 2b+
     }
 ```
 
@@ -964,6 +1087,35 @@ sequenceDiagram
     else retry or refuse
         G-->>Dev: refusal with the evidence found
     end
+```
+
+### Eval record, replay and the CI gate (M4)
+
+```mermaid
+sequenceDiagram
+    actor Dev
+    participant E as evals.harness.eval
+    participant A as agent.ask (real code)
+    participant S as ReplayStore (evals/replay/set.json)
+    participant M as Ollama / Claude
+    participant DB as Postgres
+    participant CI as CI (pytest)
+
+    Dev->>E: --set golden --mode record
+    loop each question in evals/sets/golden.jsonl
+        E->>A: ask(question, model=ReplayChatModel, hooks=replay_hooks)
+        A->>S: model reply / tool result / evidence / judge: stored?
+        S-->>A: miss
+        A->>M: real model call
+        A->>DB: real tool call and evidence load
+        A->>S: store each result by input hash
+        E->>E: grade (code for numbers, grader for text)
+    end
+    E->>S: save store + baseline summary (committed)
+    CI->>E: run_eval(set, mode=replay)
+    E->>A: same questions, same code
+    A->>S: every result served from the store (no model, no data)
+    E-->>CI: grades: fail if wrong rose or correct fell; ReplayMiss means re-record
 ```
 
 ### `vrag migrate`

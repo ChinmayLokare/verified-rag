@@ -1,11 +1,11 @@
-# The Story of VerifiedRAG: One Question, Four Milestones
+# The Story of VerifiedRAG: One Question, Five Milestones
 
 > **One sentence:** I built a system that answers questions about company filings, and it never gives you a number or a reason it can't prove.
 
-**Reading time:** about 20 minutes, in 6 short chapters. Each chapter ends with a 🔗 **link** to the next, so you can feel how every milestone grew out of the one before.
+**Reading time:** about 25 minutes, in 7 short chapters. Each chapter ends with a 🔗 **link** to the next, so you can feel how every milestone grew out of the one before.
 
 **How to use this doc:**
-- Read it **first**, before the milestone docs. It's the map; [M0](M0-skeleton.md), [M1](M1-facts-path.md), [M2](M2-agent-and-verifier.md) and [M3](M3-text-path.md) are the territory.
+- Read it **first**, before the milestone docs. It's the map; [M0](M0-skeleton.md), [M1](M1-facts-path.md), [M2](M2-agent-and-verifier.md), [M3](M3-text-path.md) and [M4](M4-evals.md) are the territory.
 - In an interview, this is the story you **tell**. The milestone docs are where you go when they ask "how exactly?".
 
 ---
@@ -18,7 +18,8 @@ flowchart LR
     M0 --> M1["🔢 M1<br/>Get the real numbers<br/>(SEC data, no AI)"]
     M1 --> M2["🤖 M2<br/>Let an AI ask,<br/>code checks"]
     M2 --> M3["📄 M3<br/>Answer 'why'<br/>from the text"]
-    M3 --> E["🔭 Next<br/>Bigger evals,<br/>production"]
+    M3 --> M4["📊 M4<br/>Measure it honestly<br/>(baseline, benchmark, CI)"]
+    M4 --> E["🔭 Next<br/>Calibration,<br/>production"]
 ```
 
 **The one question that runs through every chapter:**
@@ -29,6 +30,7 @@ flowchart LR
 | M1 | "Nike, revenue, fiscal 2024?" typed as a **command** | `f_69552` = 51,362,000,000 USD |
 | M2 | "What was Nike's revenue in fiscal 2024?" in **plain English** | "$51.36 billion" ✅ verified |
 | M3 | "**Why** did Nike's revenue change in fiscal 2024?" | passage `chunk_9248` from Nike's MD&A, every claim checked |
+| M4 | All of the above as **eval questions**, compared with naive RAG | VerifiedRAG 3.4% wrong vs. naive RAG 68% |
 
 ---
 
@@ -235,7 +237,50 @@ Code before the judge, code after it, so **no AI can invent evidence**. The same
 | "Why" questions answered | 3 of 8 (the small model often refuses instead) |
 | Number questions from M2 (regression check) | **81%** answered, 0 wrong (up from 75%) |
 
-🔗 **Link to what's next:** the system is safe, but it answers only 3 of 8 "why" questions, and our test sets are small. Next: measure on bigger, harder benchmarks, and test whether a stronger model raises coverage without breaking the zero.
+🔗 **Link to M4:** the system looks safe, but on small sets we wrote ourselves. Is it still right on questions *we didn't write*? And how much better is it than plain RAG, really?
+
+---
+
+## 📊 Chapter 5, M4: Measure it honestly
+
+**🎯 Goal:** see how M4 turned "it's safer" into a number, and what the numbers taught us.
+
+**Three new things:**
+
+```mermaid
+flowchart LR
+    Q["Same questions<br/>golden · smoke · FinanceBench"] --> V["VerifiedRAG"]
+    Q --> N["Naive RAG<br/>top-5 passages → answer"]
+    V --> G["Same grading<br/>code for numbers"]
+    N --> G
+    V -. record once .-> R[("Replay store")]
+    R -. replay in CI, free .-> CI["CI gate<br/>fails if answers get worse"]
+```
+
+1. **A naive RAG baseline**, the textbook pipeline, with the same model and the same questions.
+2. **FinanceBench**, a public benchmark with human-verified answers.
+3. **A CI gate**: record a run once, then replay it on every push with no AI model and no cost. A test **proves** the gate fails when the verifier is broken.
+
+**The headline:**
+
+| | VerifiedRAG | Naive RAG |
+|---|---|---|
+| Wrong answers, of all answered | **3.4%** (1 of 29) | **68%** (21 of 31) |
+
+Our running example became golden-set questions. "Nike's revenue in fiscal 2024" (expected value built from `f_69552`) is answered correctly. "Why did Nike's revenue **double**?" (a false premise) is refused.
+
+### The story worth telling: the benchmark found real bugs ⭐
+FinanceBench produced answers that passed every check and were still wrong:
+- prose claiming more than its checked claims;
+- a dollar figure presented as a "%";
+- a calculation that ignored its inputs, `(a+b+c)/(a+b+c)` = 100%;
+- a true quote dodging a "Moon base" question.
+
+Each became a code check. Replaying every recorded answer confirmed the fixes blocked the bad answers and kept every good one.
+
+One gap is still open: "change in operating **margin**" answered with income **growth**. It's a real number with the wrong meaning, and catching it needs metric definitions from the finance pack.
+
+🔗 **Link to what's next:** the system now *knows* how often it's wrong. Next, it should know *how sure* it is about each answer, and refuse below a threshold.
 
 ---
 
@@ -243,14 +288,12 @@ Code before the judge, code after it, so **no AI can invent evidence**. The same
 
 ```mermaid
 flowchart LR
-    M3["✅ M3<br/>safe on small evals"] --> M4["M4 Evals<br/>FinanceBench, golden set,<br/>stronger model?"]
-    M4 --> M5["M5 Calibration<br/>a confidence score,<br/>a refusal threshold"]
+    M4["✅ M4<br/>measured: 3.4% vs 68%"] --> M5["M5 Calibration<br/>confidence score,<br/>refusal threshold,<br/>metric formulas"]
     M5 --> M6["M6 Production<br/>AWS, API, MCP server,<br/>under $10/month"]
 ```
 
 | Milestone | The question it answers |
 |---|---|
-| **M4** | "Is it still right on questions *we didn't write*?" |
 | **M5** | "How sure is it, and when should it refuse?" |
 | **M6** | "Can other people use it, safely and cheaply?" |
 
@@ -274,6 +317,7 @@ These four ideas show up in every milestone. In an interview, they're your "what
 - M1: "1,656 mismatches" led to the J&J fix, then 0.
 - M2: "19% coverage" led to the tool redesign, then 75%.
 - M3: "1 wrong answer" led to the grounding check, then 0. "Which embedding model?" got a 3-model comparison instead of a guess.
+- M4: a public benchmark found four kinds of verified-but-wrong answers, and each became a code check. A baseline turned "safer" into "3.4% vs 68% wrong".
 - And the honesty rule: **no metric goes in the README unless an eval produced it.**
 
 ### 4. Build for a small, free model, and get a better design
@@ -289,14 +333,15 @@ A stronger model would have **hidden** those weak spots. Now they're fixed for e
 ## 🎤 Telling it in an interview
 
 ### The 30-second version
-> "I built VerifiedRAG, which answers questions about SEC filings and never states a number or reason it can't prove. Numbers come from structured XBRL data through fixed SQL, and math goes through a calculator that takes IDs, not values. For 'why' questions it searches the filing text with hybrid search and a reranker. Every claim is checked by code: numbers at their written precision, and sentences against their passages. On a free 3B model it gave zero wrong answers across my evals, and it refused every trick question."
+> "I built VerifiedRAG, which answers questions about SEC filings and never states a number or reason it can't prove. Numbers come from structured XBRL data through fixed SQL, and math goes through a calculator that takes IDs, not values. For 'why' questions it searches the filing text with hybrid search and a reranker. Every claim is checked by code: numbers at their written precision, and sentences against their passages. On the same free 3B model, 3.4% of its answers were wrong versus 68% for plain RAG, it refused every trick question, and a replay-based CI gate checks that on every push for free."
 
 ### The 2-minute version: tell it as the chapters
 1. **Problem:** AI states numbers confidently and wrongly (Prologue).
 2. **Foundation:** real numbers from SEC XBRL, fiscal years computed from dates, and a J&J bug found by measuring (M1).
 3. **Agent:** the AI chooses, code verifies. A small model forced a tool redesign: 19% → 75% coverage, 0 wrong (M2).
 4. **Text:** hybrid search at 99% top-4, three-layer checking, and the "1%" and Antarctica stories (M3).
-5. **Next:** bigger benchmarks and calibration (Epilogue).
+5. **Proof:** a naive baseline and FinanceBench (3.4% vs 68% wrong), the bugs the benchmark found, and a free CI gate that's proven to fail when it should (M4).
+6. **Next:** calibration and production (Epilogue).
 
 ### Follow-up questions to expect
 | They ask | Go to |
@@ -306,7 +351,8 @@ A stronger model would have **hidden** those weak spots. Now they're fixed for e
 | "Why hybrid search?" | [M3, Level 4](M3-text-path.md) |
 | "How do you stop hallucinated reasons?" | [M3, Level 6 and Problem 1](M3-text-path.md) |
 | "Why a small model?" | [M2, Level 8](M2-agent-and-verifier.md) and Thread 4 above |
-| "What would you do differently?" | M3 interview Q&A, and the low "why" coverage |
+| "How do you evaluate it?" / "How is it tested in CI?" | [M4, Levels 1, 4, 5](M4-evals.md) |
+| "What would you do differently?" | M3 interview Q&A, M4 Problem 8 (right number, wrong meaning) |
 
 ---
 

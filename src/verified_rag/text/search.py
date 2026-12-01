@@ -37,7 +37,7 @@ def search_passages(
     reranker: Reranker | None,
     *,
     pack_id: str,
-    entity_id: int,
+    entity_id: int | None,
     query: str,
     fiscal_year: int | None,
     sections: list[str] | None,

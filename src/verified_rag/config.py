@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     # Textual claims: a support check by the answer model after the verbatim-quote check.
     verify_text_judge: bool = True
 
+    # --- eval grader (M4): grades answers against reference answers --------------------------
+    # None means "same as the answer model". Set EVAL_GRADER_PROVIDER=anthropic and
+    # EVAL_GRADER_MODEL for a paid grader; eval runs then need --paid.
+    eval_grader_provider: Literal["ollama", "anthropic"] | None = None
+    eval_grader_model: str | None = None
+
     # --- agent limits (design.md 8.2) ----------------------------------------------------------
     agent_max_model_calls: int = Field(default=12, ge=2, le=50)
     agent_timeout_s: float = Field(default=300.0, gt=0)

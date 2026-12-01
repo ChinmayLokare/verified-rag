@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 import psycopg
@@ -149,6 +149,12 @@ class ToolOutcome:
     content: str
     refs: list[str] = field(default_factory=list[str])
     error: bool = False
+
+
+class ToolRunner(Protocol):
+    """Anything that runs a tool call: AgentTools, or an eval recorder/replayer around it."""
+
+    def run(self, name: str, args: dict[str, Any]) -> "ToolOutcome": ...
 
 
 def _display(value: Decimal, unit: str) -> str:

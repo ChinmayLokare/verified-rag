@@ -11,7 +11,7 @@ so a passage like "Revenues increased 1%" still says whose revenues and which ye
 
 import hashlib
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, LiteralString
@@ -125,8 +125,14 @@ def ingest_text(
     embedder: Embedder | None,
     entities: Sequence[EntityConfig] | None = None,
     progress: Callable[[str], None] | None = None,
+    fiscal_years: Collection[int] | None = None,
 ) -> TextIngestReport:
-    """Ingest document text. With ``embedder=None`` it's a dry run: parse and report only."""
+    """Ingest document text. With ``embedder=None`` it's a dry run: parse and report only.
+
+    By default each entity's ``documents_per_entity`` most recent documents are read. With
+    ``fiscal_years``, the documents for those fiscal years are read instead (e.g. the older
+    10-Ks an eval set needs).
+    """
     spec = pack.spec.text
     if spec is None:
         raise ValueError(f"pack {pack.spec.id} has no text configuration")
@@ -141,11 +147,14 @@ def ingest_text(
             {
                 "pack_id": pack.spec.id,
                 "doc_types": list(spec.document_types),
-                "per_entity": spec.documents_per_entity,
+                "per_entity": spec.documents_per_entity if fiscal_years is None else 10_000,
                 "refs": refs,
             },
         ).fetchall()
 
+    if fiscal_years is not None:
+        wanted = set(fiscal_years)
+        rows = [r for r in rows if _fiscal_year(r) in wanted]
     report = TextIngestReport()
     for row in rows:
         fiscal_year = _fiscal_year(row)

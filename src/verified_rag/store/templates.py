@@ -350,7 +350,7 @@ class TextSearchParams(_Params):
 
     template: Literal["text_search"] = "text_search"
     pack_id: str
-    entity_id: PositiveInt
+    entity_id: PositiveInt | None = None  # None: every entity (the naive RAG baseline only)
     query: str = Field(min_length=2, max_length=500)
     embedding: list[float] = Field(min_length=1, max_length=4096)
     fiscal_year: Year | None = None
@@ -367,7 +367,8 @@ _CHUNK_COLUMNS: LiteralString = (
 )
 
 _CHUNK_FILTER: LiteralString = (
-    " pack_id = %(pack_id)s AND entity_id = %(entity_id)s"
+    " pack_id = %(pack_id)s"
+    " AND (%(entity_id)s::bigint IS NULL OR entity_id = %(entity_id)s::bigint)"
     " AND (%(fiscal_year)s::integer IS NULL OR fiscal_year = %(fiscal_year)s::integer)"
     " AND (%(sections)s::text[] IS NULL OR section = ANY(%(sections)s::text[]))"
 )

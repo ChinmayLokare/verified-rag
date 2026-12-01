@@ -1,0 +1,36 @@
+{
+  "set": "text",
+  "system": "verifiedrag",
+  "mode": "record",
+  "model": "ollama:qwen2.5:3b",
+  "grader": "ollama:qwen2.5:3b",
+  "questions": 10,
+  "stale": 0,
+  "answerable": 8,
+  "answered": 1,
+  "correct": 1,
+  "partial": 0,
+  "wrong": 0,
+  "wrong_section": 0,
+  "coverage": 0.125,
+  "wrong_answer_rate": 0.0,
+  "correct_refusals": "2/2",
+  "grades": {
+    "correct": 1,
+    "correct_refusal": 2,
+    "refused": 7
+  },
+  "by_kind": {
+    "reason": {
+      "correct": 1,
+      "refused": 7
+    },
+    "refuse": {
+      "correct_refusal": 2
+    }
+  },
+  "latency_p50_s": 4.3,
+  "latency_p95_s": 7.6,
+  "cost_usd": 0.0,
+  "minutes": 0.7
+}

@@ -74,6 +74,13 @@ def _parser() -> argparse.ArgumentParser:
     it.add_argument(
         "--dry-run", action="store_true", help="parse and count chunks; don't embed or write"
     )
+    it.add_argument(
+        "--fiscal-years",
+        type=int,
+        nargs="+",
+        metavar="YEAR",
+        help="read the filings for these fiscal years instead of the most recent ones",
+    )
 
     re_ = commands.add_parser("resolve-entity", help="show entity candidates for a name")
     re_.add_argument("name")
@@ -201,7 +208,9 @@ def _ingest_text(settings: Settings, args: argparse.Namespace) -> int:
         print(f"[{time.monotonic() - started:6.1f}s] {line}", flush=True)
 
     with connect(settings.database_url) as conn:
-        report = ingest_text(conn, pack, ctx, embedder, entities, progress=progress)
+        report = ingest_text(
+            conn, pack, ctx, embedder, entities, progress=progress, fiscal_years=args.fiscal_years
+        )
     failed = sum(1 for r in report.results if not r.ok)
     print(f"{len(report.results) - failed} documents ok, {failed} failed")
     if args.dry_run:

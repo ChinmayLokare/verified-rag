@@ -10,7 +10,9 @@ from verified_rag.verify.verifier import (
     Evidence,
     Passage,
     claim_kind,
+    coverage_problem,
     grounding_problem,
+    percent_problem,
     quote_in,
     verify,
 )
@@ -366,7 +368,8 @@ def test_false_premise_in_the_answer_text_is_blocked() -> None:
     )
     result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
     assert not result.ok
-    assert result.answer_problems == ["'Antarctica' in the answer text isn't in any cited passage"]
+    assert "'Antarctica' in the answer text isn't in any cited passage" in result.answer_problems
+    assert any("no checked claim says" in p for p in result.answer_problems)  # a second net
 
 
 @pytest.mark.parametrize(
@@ -394,3 +397,46 @@ def test_ungrounded_claim_never_reaches_the_judge() -> None:
     result = verify(draft, TEXT, TEXT_SEEN, judge=judge)
     assert not result.ok
     assert judge.calls == []
+
+
+# --- answer-level checks (M4, after FinanceBench found three wrong answers) ---------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        ("Coca Cola's COGS % margin in fiscal 2021 was 15.36 billion USD.", True),
+        ("The margin was 31.5 percent of revenue.", False),
+        ("Operating margin was 31.5%.", False),
+        ("Revenue was $512.3 billion.", False),
+    ],
+)
+def test_percent_problem(text: str, flagged: bool) -> None:
+    assert (percent_problem(text) is not None) is flagged
+
+
+def test_answer_prose_must_be_covered_by_claims() -> None:
+    names = {"advanced micro devices", "amd"}
+    claims = [
+        "AMD outsources to third parties certain supply-chain logistics functions",
+        "AMD values the importance of employee voice",
+    ]
+    problem = coverage_problem("AMD did not report customer concentration in FY22.", claims, names)
+    assert problem is not None
+    assert "customer" in problem
+    assert coverage_problem("AMD outsources supply-chain logistics.", claims, names) is None
+
+
+def test_reason_answers_must_address_the_questions_names() -> None:
+    """A true quote that dodges the question ('a base on the Moon') is refused."""
+    judge = FixedJudge("supported", quote="higher demand for the Widget Pro line")
+    draft = DraftAnswer(
+        answer_text="Example Corp says net sales grew on higher Widget Pro demand.",
+        claims=[Claim(text="Net sales grew on higher Widget Pro demand", evidence=["chunk_7"])],
+    )
+    dodge = verify(draft, TEXT, TEXT_SEEN, judge=judge,
+                   question="What does Example Corp say about its base on the Moon?")  # fmt: skip
+    assert any("'Moon'" in p for p in dodge.answer_problems)
+    fair = verify(draft, TEXT, TEXT_SEEN, judge=judge,
+                  question="Why did Example Corp's net sales increase?")  # fmt: skip
+    assert fair.ok, fair.reasons
