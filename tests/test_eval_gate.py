@@ -27,7 +27,7 @@ from verified_rag.verify.verifier import VerificationResult
 
 pytestmark = pytest.mark.integration
 
-GATED_SETS = ["golden", "smoke", "text"]
+GATED_SETS = ["golden", "smoke", "text", "calib"]
 
 
 @pytest.mark.parametrize("set_name", GATED_SETS)

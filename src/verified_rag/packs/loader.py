@@ -29,6 +29,8 @@ def load_spec(pack_id: str, packs_dir: Path) -> PackSpec:
     data = _read_yaml(root / "pack.yaml")
     data["concepts"] = _read_yaml(root / "concepts.yaml").get("concepts", [])
     data["units"] = _read_yaml(root / "units.yaml").get("units", {})
+    if (root / "metrics.yaml").is_file():
+        data["metrics"] = _read_yaml(root / "metrics.yaml").get("metrics", [])
     spec = PackSpec.model_validate(data)
     if spec.id != pack_id:
         raise PackError(f"{root / 'pack.yaml'} declares id {spec.id!r}, expected {pack_id!r}")

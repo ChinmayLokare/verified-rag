@@ -2,7 +2,7 @@
 
 How the code fits together: packages, classes, functions, and the calls between them. This file is updated in the same change as the code it describes (rule in [CLAUDE.md](../CLAUDE.md)). For *why* things are designed this way, see [design.md](design.md).
 
-**Last updated:** M4 (evals).
+**Last updated:** M5 (calibration).
 
 ## Legend
 
@@ -39,11 +39,11 @@ flowchart TD
     ingest["ingest<br/>periods, normalize, pipeline,<br/>text_pipeline"]:::built
     packs["packs<br/>interface, loader"]:::built
     tools["tools<br/>resolve, calculator, calculate"]:::built
-    finance["packs/finance<br/>EDGAR connector, concepts,<br/>10-K sections"]:::built
+    finance["packs/finance<br/>EDGAR connector, concepts,<br/>10-K sections, metrics"]:::built
     text["text<br/>html, chunk, models, search"]:::built
 
     agent["agent<br/>graph, tools, guard, judge, ask"]:::built
-    verify["verify<br/>numbers, verifier, evidence"]:::built
+    verify["verify<br/>numbers, verifier, evidence,<br/>confidence"]:::built
     evals["evals/harness<br/>sets, eval runner, replay,<br/>grading, FinanceBench"]:::built
     baseline["evals/baseline<br/>naive RAG"]:::built
     gate["tests/test_eval_gate<br/>CI replay gate"]:::built
@@ -123,6 +123,15 @@ classDiagram
         +concepts: tuple~ConceptSpec~
         +units: dict
         +text: TextSpec or None
+        +metrics: tuple~MetricSpec~
+    }
+    class MetricSpec {
+        <<pydantic>>
+        +name: str  e.g. operating_margin
+        +aliases: tuple
+        +requires: tuple  alternatives of concept sets
+        +kind: percent or ratio
+        +formula: str  prompt hint
     }
     class TextSpec {
         <<pydantic>>
@@ -260,6 +269,7 @@ classDiagram
     PackSpec *-- ConceptSpec
     PackSpec *-- EntityConfig
     PackSpec *-- TextSpec
+    PackSpec *-- MetricSpec
     TextSpec *-- SectionSpec
     EdgarConnector ..|> Connector
     EdgarConnector ..|> TextConnector
@@ -539,6 +549,8 @@ classDiagram
         <<module>>
         +ask(question, settings, pack_id, model, conn, progress, text, judge, hooks) Outcome
         +text_tools(settings, sections) TextTools
+        +metric_rules(metrics) tuple~MetricRule~
+        +metric_hints(metrics) str  formulas for the prompt
     }
     class AskHooks {
         <<dataclass>>
@@ -581,6 +593,8 @@ classDiagram
         +progress: callable
         +judge: SupportJudge
         +accept_partial: bool
+        +metrics: tuple~MetricRule~
+        +min_confidence, min_confidence_textual
     }
     class AgentState {
         <<TypedDict>>
@@ -593,6 +607,8 @@ classDiagram
         <<pydantic>>
         +status: answered or refused
         +answer_text: str
+        +confidence: float
+        +signals: dict
         +claims: list~CitedClaim~
         +refusal_reason: str
         +evidence_found: list
@@ -637,6 +653,22 @@ classDiagram
         +proper_terms(text) list
         +percent_problem(text) str or None
         +coverage_problem(answer_text, claims, names) str or None
+        +coverage_ratio(answer_text, claims, names) float or None
+        +question_problem(question, answer_text, names) str or None
+        +metric_problem(text, evidence, rules) str or None
+    }
+    class MetricRule {
+        <<dataclass>>
+        +name, aliases
+        +requires: tuple~frozenset~
+        +percent_only: bool
+    }
+    class confidence_mod {
+        <<module>>
+        verify.confidence
+        Signals  model_calls, retries, nudges, tool_errors,
+        min_resolution, answer_coverage, textual/numeric claims
+        +confidence(signals) float  1.0 minus documented penalties
     }
     class DraftAnswer {
         <<pydantic>>
@@ -691,6 +723,9 @@ classDiagram
     verifier --> DraftAnswer
     verifier --> Passage
     verifier --> SupportJudge : textual claims
+    verifier --> MetricRule : metric claims
+    graph --> confidence_mod : verified answers
+    ask --> MetricRule : from pack metrics
     SupportJudge ..> SupportVerdict : returns
     judge ..|> SupportJudge
     ask --> judge
@@ -753,6 +788,7 @@ classDiagram
         +search_candidates, search_rerank_pool, search_top_k
         +verify_text_judge
         +eval_grader_provider, eval_grader_model
+        +agent_min_confidence (0.95), agent_min_confidence_textual (0)
     }
     class migrate {
         <<module>>
@@ -855,6 +891,13 @@ classDiagram
         +build_text(conn, pack)
         +build_golden(conn, pack, limits)  values from facts
         +build_financebench(raw_dir, pack, scope)
+        +build_calib(conn, pack, limits)  139 generated, harder
+    }
+    class calibrate {
+        <<module>>
+        +calibrate(set, target) report
+        +choose(points, target) threshold  lowest under target
+        writes evals/calibration.json
     }
     class financebench {
         <<module>>
@@ -906,6 +949,7 @@ classDiagram
     build --> templates_m : expected values
     naive --> search_m : vector top-k, every company
     test_eval_gate --> eval : run_eval(mode=replay)
+    calibrate --> eval : run_eval(calib, replay, no threshold)
 
     class ask_m {
         <<module>>
@@ -1015,9 +1059,11 @@ sequenceDiagram
     end
     M-->>G: submit_answer(answer_text, claims with refs)
     G->>DB: load_evidence(refs), recompute calcs
-    G->>V: verify(draft, evidence, seen_refs)
-    alt passes
-        G-->>CLI: Outcome answered, claims with sources
+    G->>V: verify(draft, evidence, seen_refs, metrics)
+    alt passes and confidence >= threshold (M5)
+        G-->>CLI: Outcome answered, claims with sources, confidence
+    else passes but confidence below threshold
+        G-->>CLI: Outcome refused ("verified, but confidence 0.75 is below 0.95")
     else fails, retry left
         G->>M: problems listed, try again
     else fails

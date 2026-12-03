@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -83,6 +83,18 @@ class TextSpec(_Frozen):
         return self
 
 
+class MetricSpec(_Frozen):
+    """A derived metric and the concepts a claim naming it must be built from (M5)."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    aliases: tuple[str, ...] = Field(min_length=1)
+    requires: tuple[tuple[str, ...], ...] = Field(
+        min_length=1, description="Alternatives; evidence must use every concept of one"
+    )
+    kind: Literal["percent", "ratio"] = "percent"
+    formula: str = ""
+
+
 class PackSpec(_Frozen):
     id: str = Field(pattern=PACK_ID.pattern)
     display_name: str
@@ -92,6 +104,7 @@ class PackSpec(_Frozen):
     concepts: tuple[ConceptSpec, ...]
     units: dict[str, UnitSpec]
     text: TextSpec | None = None  # None: this pack has no text path
+    metrics: tuple[MetricSpec, ...] = ()
 
     @model_validator(mode="after")
     def _consistent(self) -> "PackSpec":
@@ -108,6 +121,12 @@ class PackSpec(_Frozen):
         for concept in self.concepts:
             if concept.unit_kind not in kinds:
                 raise ValueError(f"{concept.name}: unit kind {concept.unit_kind} not in units")
+        known = set(names)
+        for metric in self.metrics:
+            for option in metric.requires:
+                missing = set(option) - known
+                if missing:
+                    raise ValueError(f"metric {metric.name} needs unknown concepts {missing}")
         return self
 
 

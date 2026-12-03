@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     agent_timeout_s: float = Field(default=300.0, gt=0)
     agent_max_cost_usd: float = Field(default=0.05, ge=0)
     agent_max_retries: int = Field(default=1, ge=0, le=3)
+    # M5: refuse verified answers below these confidences (verify/confidence.py), chosen on a
+    # held-out split by evals/harness/calibrate.py (evals/calibration.json, docs/adr/0013).
+    # Answers with only numeric claims: calibrated on the 139-question calib set.
+    agent_min_confidence: float = Field(default=0.95, ge=0.0, le=1.01)
+    # Answers with textual claims: not calibrated yet (too few answered "why" questions), so 0.
+    agent_min_confidence_textual: float = Field(default=0.0, ge=0.0, le=1.01)
 
 
 @lru_cache

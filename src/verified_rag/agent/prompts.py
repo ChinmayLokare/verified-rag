@@ -54,8 +54,12 @@ The passage says "4%", but the claims leave the number out: reason claims state 
 {pack_prompt}"""
 
 
-def system_prompt(display_name: str, pack_prompt: str) -> str:
+def system_prompt(display_name: str, pack_prompt: str, metric_hints: str = "") -> str:
     # Plain replacement, not str.format: the example contains literal JSON braces.
-    return CORE_PROMPT.replace("{display_name}", display_name).replace(
-        "{pack_prompt}", pack_prompt.strip()
-    )
+    extra = pack_prompt.strip()
+    if metric_hints.strip():
+        extra += (
+            "\n\nDefined metrics. A claim that names one must use its formula's figures:\n"
+            + metric_hints.strip()
+        )
+    return CORE_PROMPT.replace("{display_name}", display_name).replace("{pack_prompt}", extra)

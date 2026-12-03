@@ -1,0 +1,35 @@
+{
+  "set": "financebench",
+  "system": "verifiedrag",
+  "mode": "record",
+  "model": "ollama:qwen2.5:3b",
+  "grader": "ollama:qwen2.5:3b",
+  "questions": 39,
+  "stale": 0,
+  "answerable": 39,
+  "answered": 1,
+  "correct": 1,
+  "partial": 0,
+  "wrong": 0,
+  "wrong_section": 0,
+  "coverage": 0.0256,
+  "wrong_answer_rate": 0.0,
+  "correct_refusals": "0/0",
+  "grades": {
+    "correct": 1,
+    "refused": 38
+  },
+  "by_kind": {
+    "figure": {
+      "refused": 18,
+      "correct": 1
+    },
+    "reason": {
+      "refused": 20
+    }
+  },
+  "latency_p50_s": 2.2,
+  "latency_p95_s": 13.6,
+  "cost_usd": 0.0,
+  "minutes": 2.9
+}

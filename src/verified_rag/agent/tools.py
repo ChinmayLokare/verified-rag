@@ -149,6 +149,8 @@ class ToolOutcome:
     content: str
     refs: list[str] = field(default_factory=list[str])
     error: bool = False
+    # Confidence signals (verify/confidence.py), e.g. {"min_resolution": 0.9}.
+    signals: dict[str, float] = field(default_factory=dict[str, float])
 
 
 class ToolRunner(Protocol):
@@ -248,6 +250,7 @@ class AgentTools:
         self.request_id = request_id
         self.text = text
         self.question = question  # the user's own words, also used to search and rerank
+        self._resolutions: list[float] = []  # name-match scores of the current call
 
     @staticmethod
     def _error(message: str) -> ToolOutcome:
@@ -263,6 +266,7 @@ class AgentTools:
             raise UnresolvedName(
                 f"company {name!r} is ambiguous ({names}); use a more specific name"
             )
+        self._resolutions.append(choice.score)
         return choice.entity_id
 
     def _concept(self, phrase: str) -> int:
@@ -275,9 +279,17 @@ class AgentTools:
             raise UnresolvedName(
                 f"figure {phrase!r} is ambiguous ({names}); use one of these names"
             )
+        self._resolutions.append(choice.score)
         return choice.concept_id
 
     def run(self, name: str, args: dict[str, Any]) -> ToolOutcome:
+        self._resolutions = []
+        outcome = self._run_safely(name, args)
+        if self._resolutions:
+            outcome.signals["min_resolution"] = min(self._resolutions)
+        return outcome
+
+    def _run_safely(self, name: str, args: dict[str, Any]) -> ToolOutcome:
         try:
             return self._run(name, args)
         except (ValidationError, ValueError, CalculationError, UnresolvedName) as exc:

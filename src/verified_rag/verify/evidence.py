@@ -116,6 +116,7 @@ def load_evidence(
             entity_names=names(fact),
             description=f"{fact.entity_name} {fact.concept_name} FY{fact.fiscal_year}"
             f" {fact.fiscal_period or ''}".strip(),
+            concepts=frozenset({fact.concept_name}),
         )
 
     def build_calc(calc: CalculationRow, depth: int) -> Evidence:
@@ -157,6 +158,7 @@ def load_evidence(
             entity_names=frozenset[str]().union(*(i.entity_names for i in inputs)),
             description=f"{calc.expression} with "
             + ", ".join(f"{k}={v}" for k, v in calc.input_refs.items()),
+            concepts=frozenset[str]().union(*(i.concepts for i in inputs)),
         )
         out[calc.ref] = ev
         return ev

@@ -175,9 +175,16 @@ class ReplayTools:
         if hit is None:
             assert self.inner is not None  # noqa: S101 - record mode always has the real tools
             outcome = self.inner.run(name, args)
-            hit = {"content": outcome.content, "refs": outcome.refs, "error": outcome.error}
+            hit = {
+                "content": outcome.content,
+                "refs": outcome.refs,
+                "error": outcome.error,
+                "signals": outcome.signals,
+            }
             self.store.put("tool", key, hit)
-        return ToolOutcome(hit["content"], list(hit["refs"]), bool(hit["error"]))
+        return ToolOutcome(
+            hit["content"], list(hit["refs"]), bool(hit["error"]), dict(hit.get("signals", {}))
+        )
 
 
 def _dump_evidence(item: AnyEvidence) -> dict[str, Any]:
@@ -189,7 +196,13 @@ def _dump_evidence(item: AnyEvidence) -> dict[str, Any]:
     }
     if isinstance(item, Passage):
         return {**common, "kind": "passage", "text": item.text, "section": item.section}
-    return {**common, "kind": "value", "value": str(item.value), "unit": item.unit}
+    return {
+        **common,
+        "kind": "value",
+        "value": str(item.value),
+        "unit": item.unit,
+        "concepts": sorted(item.concepts),
+    }
 
 
 def _load_evidence_item(data: Mapping[str, Any]) -> AnyEvidence:
@@ -199,7 +212,7 @@ def _load_evidence_item(data: Mapping[str, Any]) -> AnyEvidence:
         return Passage(data["ref"], data["text"], years, names, data["description"],
                        data.get("section"))  # fmt: skip
     return Evidence(data["ref"], Decimal(data["value"]), data["unit"], years, names,
-                    data["description"])  # fmt: skip
+                    data["description"], frozenset(data.get("concepts", [])))  # fmt: skip
 
 
 def replay_evidence(

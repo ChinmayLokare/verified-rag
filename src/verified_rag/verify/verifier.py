@@ -72,6 +72,17 @@ class Evidence:
     years: frozenset[int]  # fiscal years and period-end years involved
     entity_names: frozenset[str]  # names and aliases, lowercase
     description: str  # e.g. "Apple Inc. revenue FY2024"
+    concepts: frozenset[str] = frozenset()  # concepts it is built from, e.g. {"revenue"}
+
+
+@dataclass(frozen=True)
+class MetricRule:
+    """A named metric and the concepts a claim naming it must be built from (from the pack)."""
+
+    name: str
+    aliases: tuple[str, ...]
+    requires: tuple[frozenset[str], ...]  # alternatives
+    percent_only: bool = True  # apply only when the text states a percentage
 
 
 @dataclass(frozen=True)
@@ -118,6 +129,7 @@ class VerificationResult:
     ok: bool
     checks: list[ClaimCheck]
     answer_problems: list[str]
+    answer_coverage: float | None = None  # share of the prose's content words in its claims
 
     @property
     def reasons(self) -> list[str]:
@@ -161,6 +173,25 @@ def _mentions(text: str, names: Collection[str]) -> bool:
     return any(f"{n}" in lowered for n in names if len(n) >= 2)
 
 
+_YEAR_LABEL = re.compile(r"\bFY\s?'?(\d{4}|\d{2})\b", re.IGNORECASE)
+
+
+def labeled_years(text: str) -> list[tuple[str, int]]:
+    """Fiscal-year labels the number reader skips: "FY22", "FY2022", "FY '22" -> 2022."""
+    out: list[tuple[str, int]] = []
+    for m in _YEAR_LABEL.finditer(text):
+        digits = m.group(1)
+        out.append((m.group(0), int(digits) if len(digits) == 4 else 2000 + int(digits)))
+    return out
+
+
+def _check_year_labels(text: str, years: frozenset[int], reasons: list[str], where: str) -> None:
+    """A claim saying "FY22" while citing a FY2025 filing is about the wrong year."""
+    for label, year in labeled_years(text):
+        if year not in years:
+            reasons.append(f"{label} in {where} is not a year of the evidence")
+
+
 def _check_numbers(
     numbers: list[WrittenNumber],
     values: list[Evidence],
@@ -193,11 +224,44 @@ def _cited(
     return cited, reasons
 
 
-def _check_numeric(check: ClaimCheck, cited: list[AnyEvidence], answer_text: str) -> None:
+def metric_problem(
+    text: str, evidence: Collection[AnyEvidence], rules: Collection[MetricRule]
+) -> str | None:
+    """A text that names a metric must cite evidence built from the metric's concepts.
+
+    "The change in operating margin was 7.4%" over a calculation that uses operating income
+    alone is income growth, not a margin: without revenue among its inputs it is refused.
+    """
+    lowered = f" {text.lower()} "
+    used = frozenset[str]().union(*(e.concepts for e in evidence if isinstance(e, Evidence)))
+    states_percent = any(n.percent for n in find_numbers(text))
+    for rule in rules:
+        named = any(
+            re.search(r"(?<![a-z])" + re.escape(alias.lower()) + r"(?![a-z])", lowered)
+            for alias in rule.aliases
+        )
+        if not named or (rule.percent_only and not states_percent):
+            continue
+        if not any(option <= used for option in rule.requires):
+            need = " and ".join(sorted(rule.requires[0]))
+            readable = rule.name.replace("_", " ")
+            return f"names {readable}, but its evidence isn't built from {need}"
+    return None
+
+
+def _check_numeric(
+    check: ClaimCheck,
+    cited: list[AnyEvidence],
+    answer_text: str,
+    metrics: Collection[MetricRule] = (),
+) -> None:
     values = [e for e in cited if isinstance(e, Evidence)]
     if len(values) != len(cited):
         check.reasons.append("numeric claims cite figures (f_ or calc_), not passages")
         return
+    problem = metric_problem(check.claim.text, values, metrics)
+    if problem:
+        check.reasons.append(problem)
     numbers = find_numbers(check.claim.text)
     if not any(not n.is_year for n in numbers):
         check.reasons.append("a numeric claim must state a number")
@@ -206,6 +270,7 @@ def _check_numeric(check: ClaimCheck, cited: list[AnyEvidence], answer_text: str
         check.reasons.append(problem)
     years = frozenset[int]().union(*(e.years for e in values))
     _check_numbers(numbers, values, years, check.reasons, "the claim")
+    _check_year_labels(check.claim.text, years, check.reasons, "the claim")
     names = frozenset[str]().union(*(e.entity_names for e in values))
     if not (_mentions(check.claim.text, names) or _mentions(answer_text, names)):
         check.reasons.append("the answer doesn't name the company the evidence is about")
@@ -241,6 +306,7 @@ def _check_textual(
         check.reasons.append("a textual claim can't state amounts; use a numeric claim for figures")
     years = frozenset[int]().union(*(p.years for p in candidates))
     _check_numbers([n for n in numbers if n.is_year], [], years, check.reasons, "the claim")
+    _check_year_labels(claim.text, years, check.reasons, "the claim")
     names = frozenset[str]().union(*(p.entity_names for p in passages))
     if not (_mentions(claim.text, names) or _mentions(answer_text, names)):
         check.reasons.append("the answer doesn't name the company the passage is about")
@@ -277,6 +343,8 @@ _STOPWORDS = frozenset(
         "them", "then", "there", "these", "they", "this", "those", "through", "under", "until",
         "very", "were", "what", "when", "where", "which", "while", "with", "would", "your",
         "says", "said", "company",
+        # Time words: a claim may drop "fiscal" or "year" without the prose saying more.
+        "fiscal", "year", "years", "quarter", "quarters", "annual", "period",
     }
 )  # fmt: skip
 
@@ -318,6 +386,22 @@ def _content_words(text: str, names: Collection[str]) -> list[str]:
         and w.lower() not in _STOPWORDS
         and _POSSESSIVE.sub("", w.lower()) not in name_words
     ]
+
+
+def _covered_by(checks: Collection[ClaimCheck]) -> list[str]:
+    """What the prose may draw on: each claim's text, and the verified quote behind it."""
+    return [c.claim.text for c in checks] + [c.quote for c in checks if c.ok and c.quote]
+
+
+def coverage_ratio(
+    answer_text: str, claims: Collection[str], names: Collection[str]
+) -> float | None:
+    """Share of the prose's content words that appear in the claims (None: nothing to cover)."""
+    content = _content_words(answer_text, names)
+    if not content:
+        return None
+    claim_stems = {_stem(w) for c in claims for w in _WORD.findall(c)}
+    return sum(1 for w in content if _stem(w) in claim_stems) / len(content)
 
 
 def coverage_problem(
@@ -405,6 +489,7 @@ def verify(
     judge: SupportJudge | None = None,
     accept_partial: bool = False,
     question: str | None = None,
+    metrics: Collection[MetricRule] = (),
 ) -> VerificationResult:
     """``question`` (reason questions only): its specific names must be addressed."""
     checks: list[ClaimCheck] = []
@@ -415,7 +500,7 @@ def verify(
         if check.reasons:
             continue
         if claim_kind(claim) == "numeric":
-            _check_numeric(check, cited, draft.answer_text)
+            _check_numeric(check, cited, draft.answer_text, metrics)
         else:
             _check_textual(check, cited, draft.answer_text, judge, accept_partial)
         check.ok = not check.reasons
@@ -427,6 +512,7 @@ def verify(
     _check_numbers(
         find_numbers(draft.answer_text), values, years, answer_problems, "the answer text"
     )
+    _check_year_labels(draft.answer_text, years, answer_problems, "the answer text")
     passages = [e for e in verified if isinstance(e, Passage)]
     if passages:  # names and places in the prose must come from the passages too
         names = frozenset[str]().union(*(e.entity_names for e in verified))
@@ -439,6 +525,9 @@ def verify(
     problem = percent_problem(draft.answer_text)
     if problem:
         answer_problems.append(f"the answer text {problem}")
+    problem = metric_problem(draft.answer_text, verified, metrics)
+    if problem:
+        answer_problems.append(f"the answer text {problem}")
     if question is not None and checks and all(c.ok for c in checks):
         names = frozenset[str]().union(*(e.entity_names for e in verified))
         problem = question_problem(question, draft.answer_text, names)
@@ -446,8 +535,12 @@ def verify(
             answer_problems.append(problem)
     if checks and all(c.ok for c in checks):
         names = frozenset[str]().union(*(e.entity_names for e in verified))
-        problem = coverage_problem(draft.answer_text, [c.claim.text for c in checks], names)
+        problem = coverage_problem(draft.answer_text, _covered_by(checks), names)
         if problem:
             answer_problems.append(problem)
     ok = bool(checks) and all(c.ok for c in checks) and not answer_problems
-    return VerificationResult(ok=ok, checks=checks, answer_problems=answer_problems)
+    names = frozenset[str]().union(*(e.entity_names for e in verified))
+    ratio = coverage_ratio(draft.answer_text, _covered_by(checks), names)
+    return VerificationResult(
+        ok=ok, checks=checks, answer_problems=answer_problems, answer_coverage=ratio
+    )

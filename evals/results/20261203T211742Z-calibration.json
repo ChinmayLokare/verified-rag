@@ -1,0 +1,280 @@
+{
+  "set": "calib",
+  "model": "ollama:qwen2.5:3b",
+  "target_wrong_rate": 0.02,
+  "threshold": 0.95,
+  "stale": 0,
+  "folds": [
+    {
+      "choose_on": "A",
+      "threshold": 0.0,
+      "on_A": {
+        "threshold": 0.0,
+        "answered": 32,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.5246
+      },
+      "held_out_B": {
+        "threshold": 0.0,
+        "answered": 34,
+        "wrong": 1,
+        "wrong_rate": 0.0294,
+        "coverage": 0.5574
+      }
+    },
+    {
+      "choose_on": "B",
+      "threshold": 0.95,
+      "on_B": {
+        "threshold": 0.95,
+        "answered": 33,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.541
+      },
+      "held_out_A": {
+        "threshold": 0.95,
+        "answered": 32,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.5246
+      }
+    }
+  ],
+  "all_at_threshold": {
+    "threshold": 0.95,
+    "answered": 65,
+    "wrong": 0,
+    "wrong_rate": 0.0,
+    "coverage": 0.5328
+  },
+  "all_at_zero": {
+    "threshold": 0.0,
+    "answered": 66,
+    "wrong": 1,
+    "wrong_rate": 0.0152,
+    "coverage": 0.541
+  },
+  "curve": [
+    {
+      "threshold": 0.0,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.05,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.1,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.15,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.2,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.25,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.3,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.35,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.4,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.45,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.5,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.55,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.6,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.65,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.7,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.75,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.8,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.85,
+      "answered": 66,
+      "wrong": 1,
+      "wrong_rate": 0.0152,
+      "coverage": 0.541
+    },
+    {
+      "threshold": 0.9,
+      "answered": 65,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.5328
+    },
+    {
+      "threshold": 0.95,
+      "answered": 65,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.5328
+    },
+    {
+      "threshold": 1.0,
+      "answered": 59,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.4836
+    }
+  ],
+  "confidences": {
+    "correct": [
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "wrong": [
+      0.85
+    ]
+  }
+}

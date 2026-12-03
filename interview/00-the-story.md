@@ -1,11 +1,11 @@
-# The Story of VerifiedRAG: One Question, Five Milestones
+# The Story of VerifiedRAG: One Question, Six Milestones
 
 > **One sentence:** I built a system that answers questions about company filings, and it never gives you a number or a reason it can't prove.
 
-**Reading time:** about 25 minutes, in 7 short chapters. Each chapter ends with a 🔗 **link** to the next, so you can feel how every milestone grew out of the one before.
+**Reading time:** about 30 minutes, in 8 short chapters. Each chapter ends with a 🔗 **link** to the next, so you can feel how every milestone grew out of the one before.
 
 **How to use this doc:**
-- Read it **first**, before the milestone docs. It's the map; [M0](M0-skeleton.md), [M1](M1-facts-path.md), [M2](M2-agent-and-verifier.md), [M3](M3-text-path.md) and [M4](M4-evals.md) are the territory.
+- Read it **first**, before the milestone docs. It's the map; [M0](M0-skeleton.md), [M1](M1-facts-path.md), [M2](M2-agent-and-verifier.md), [M3](M3-text-path.md), [M4](M4-evals.md) and [M5](M5-calibration.md) are the territory.
 - In an interview, this is the story you **tell**. The milestone docs are where you go when they ask "how exactly?".
 
 ---
@@ -19,7 +19,8 @@ flowchart LR
     M1 --> M2["🤖 M2<br/>Let an AI ask,<br/>code checks"]
     M2 --> M3["📄 M3<br/>Answer 'why'<br/>from the text"]
     M3 --> M4["📊 M4<br/>Measure it honestly<br/>(baseline, benchmark, CI)"]
-    M4 --> E["🔭 Next<br/>Calibration,<br/>production"]
+    M4 --> M5["🎚️ M5<br/>How sure is it?<br/>(confidence, threshold)"]
+    M5 --> E["🔭 Next<br/>Production"]
 ```
 
 **The one question that runs through every chapter:**
@@ -31,6 +32,7 @@ flowchart LR
 | M2 | "What was Nike's revenue in fiscal 2024?" in **plain English** | "$51.36 billion" ✅ verified |
 | M3 | "**Why** did Nike's revenue change in fiscal 2024?" | passage `chunk_9248` from Nike's MD&A, every claim checked |
 | M4 | All of the above as **eval questions**, compared with naive RAG | VerifiedRAG 3.4% wrong vs. naive RAG 68% |
+| M5 | The same answer, now with a **confidence score** | "$51.36 billion", confidence 1.00 |
 
 ---
 
@@ -280,7 +282,31 @@ Each became a code check. Replaying every recorded answer confirmed the fixes bl
 
 One gap is still open: "change in operating **margin**" answered with income **growth**. It's a real number with the wrong meaning, and catching it needs metric definitions from the finance pack.
 
-🔗 **Link to what's next:** the system now *knows* how often it's wrong. Next, it should know *how sure* it is about each answer, and refuse below a threshold.
+🔗 **Link to M5:** the system now *knows* how often it's wrong. Next, it should know *how sure* it is about each answer, and refuse below a threshold.
+
+---
+
+## 🎚️ Chapter 6, M5: How sure is it?
+
+**🎯 Goal:** see how a verified answer gets a confidence score, and how the threshold was chosen from data.
+
+```mermaid
+flowchart LR
+    D[draft] --> V{verifier}
+    V -->|fail| R[refuse]
+    V -->|pass| C["confidence<br/>1.0 minus warning signs"]
+    C -->|≥ 0.95| OK[answer]
+    C -->|< 0.95| R
+```
+
+**Three things:**
+1. **Metric rules in the pack.** A "margin" must be built from revenue. That fixes M4's last wrong answer: income growth presented as a margin change.
+2. **A readable confidence score.** It starts at 1.0 and loses points for warning signs: a retry, tool errors, an approximate name match, extra model calls. Our running example scores **1.00**.
+3. **A threshold chosen on held-out data.** On 139 generated questions, the lowest threshold that keeps the wrong-answer rate under 2%, chosen 2-fold, because one error in 139 made a single split flip between 0.95 and 0.0.
+
+**The result:** at **0.95**, the calibration set keeps 65 of 66 verified answers and drops the only wrong one, an ambiguous "gross margin" answered in dollars. Elsewhere it cost one or two correct answers per set. Both sides are reported.
+
+🔗 **Link to what's next:** the system is measured and calibrated. Next, other people should be able to use it, safely and cheaply.
 
 ---
 
@@ -288,14 +314,14 @@ One gap is still open: "change in operating **margin**" answered with income **g
 
 ```mermaid
 flowchart LR
-    M4["✅ M4<br/>measured: 3.4% vs 68%"] --> M5["M5 Calibration<br/>confidence score,<br/>refusal threshold,<br/>metric formulas"]
-    M5 --> M6["M6 Production<br/>AWS, API, MCP server,<br/>under $10/month"]
+    M5["✅ M5<br/>calibrated:<br/>threshold 0.95"] --> M6["M6 Production<br/>AWS, API, MCP server,<br/>under $10/month"]
+    M6 --> M7["M7 Users<br/>real questions,<br/>failures become tests"]
 ```
 
 | Milestone | The question it answers |
 |---|---|
-| **M5** | "How sure is it, and when should it refuse?" |
 | **M6** | "Can other people use it, safely and cheaply?" |
+| **M7** | "What breaks with real users, and does each failure become a test?" |
 
 ---
 
@@ -318,6 +344,7 @@ These four ideas show up in every milestone. In an interview, they're your "what
 - M2: "19% coverage" led to the tool redesign, then 75%.
 - M3: "1 wrong answer" led to the grounding check, then 0. "Which embedding model?" got a 3-model comparison instead of a guess.
 - M4: a public benchmark found four kinds of verified-but-wrong answers, and each became a code check. A baseline turned "safer" into "3.4% vs 68% wrong".
+- M5: the threshold flipped between runs, which showed the evidence was thin, so the method became 2-fold and stricter instead of hiding the flip.
 - And the honesty rule: **no metric goes in the README unless an eval produced it.**
 
 ### 4. Build for a small, free model, and get a better design
@@ -341,7 +368,8 @@ A stronger model would have **hidden** those weak spots. Now they're fixed for e
 3. **Agent:** the AI chooses, code verifies. A small model forced a tool redesign: 19% → 75% coverage, 0 wrong (M2).
 4. **Text:** hybrid search at 99% top-4, three-layer checking, and the "1%" and Antarctica stories (M3).
 5. **Proof:** a naive baseline and FinanceBench (3.4% vs 68% wrong), the bugs the benchmark found, and a free CI gate that's proven to fail when it should (M4).
-6. **Next:** calibration and production (Epilogue).
+6. **Calibration:** a confidence score with a threshold chosen 2-fold on held-out data, and metric rules so a real number can't be the wrong metric (M5).
+7. **Next:** production (Epilogue).
 
 ### Follow-up questions to expect
 | They ask | Go to |
@@ -352,6 +380,7 @@ A stronger model would have **hidden** those weak spots. Now they're fixed for e
 | "How do you stop hallucinated reasons?" | [M3, Level 6 and Problem 1](M3-text-path.md) |
 | "Why a small model?" | [M2, Level 8](M2-agent-and-verifier.md) and Thread 4 above |
 | "How do you evaluate it?" / "How is it tested in CI?" | [M4, Levels 1, 4, 5](M4-evals.md) |
+| "When does it refuse?" / "How confident is it?" | [M5, Levels 1, 3, 5](M5-calibration.md) |
 | "What would you do differently?" | M3 interview Q&A, M4 Problem 8 (right number, wrong meaning) |
 
 ---

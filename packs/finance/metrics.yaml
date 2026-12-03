@@ -1,0 +1,98 @@
+# Derived metrics for the finance pack (M5).
+#
+# A claim that names a metric must be backed by evidence built from the concepts the metric
+# needs. "Walmart's change in operating margin was 7.4%" cited a calculation over operating
+# income alone (that's income growth); without revenue among its inputs, it isn't a margin.
+#
+# name:     identifier
+# aliases:  how people write it (matched as whole words, case-insensitive)
+# requires: alternatives; the cited evidence must use every concept of at least one of them
+# kind:     percent - applies only when the claim states a percentage (so "gross margin" as a
+#                     dollar amount isn't held to the rule); ratio - applies whenever named
+# formula:  shown to the agent as a hint; the check uses `requires`, not the formula text
+
+metrics:
+  - name: gross_margin
+    aliases: [gross margin, gross profit margin]
+    requires: [[gross_profit, revenue], [revenue, cost_of_revenue]]
+    kind: percent
+    formula: "gross_profit / revenue * 100"
+
+  - name: operating_margin
+    aliases: [operating margin, operating income margin, operating profit margin, ebit margin]
+    requires: [[operating_income, revenue]]
+    kind: percent
+    formula: "operating_income / revenue * 100"
+
+  - name: net_margin
+    aliases: [net margin, net profit margin, net income margin, profit margin]
+    requires: [[net_income, revenue]]
+    kind: percent
+    formula: "net_income / revenue * 100"
+
+  - name: cogs_margin
+    aliases: [cogs margin, cogs % margin, cost of goods sold as a % of revenue,
+              cost of revenue as a % of revenue, cogs as a % of revenue]
+    requires: [[cost_of_revenue, revenue]]
+    kind: percent
+    formula: "cost_of_revenue / revenue * 100"
+
+  - name: effective_tax_rate
+    aliases: [effective tax rate, tax rate]
+    requires: [[income_tax_expense, income_before_tax]]
+    kind: percent
+    formula: "income_tax_expense / income_before_tax * 100"
+
+  - name: return_on_assets
+    aliases: [return on assets, roa]
+    requires: [[net_income, total_assets]]
+    kind: percent
+    formula: "net_income / total_assets * 100"
+
+  - name: return_on_equity
+    aliases: [return on equity, roe]
+    requires: [[net_income, stockholders_equity]]
+    kind: percent
+    formula: "net_income / stockholders_equity * 100"
+
+  - name: dividend_payout_ratio
+    aliases: [dividend payout ratio, payout ratio]
+    requires: [[dividends_paid, net_income]]
+    kind: ratio
+    formula: "dividends_paid / net_income"
+
+  - name: current_ratio
+    aliases: [current ratio]
+    requires: [[current_assets, current_liabilities]]
+    kind: ratio
+    formula: "current_assets / current_liabilities"
+
+  - name: operating_cash_flow_ratio
+    aliases: [operating cash flow ratio]
+    requires: [[operating_cash_flow, current_liabilities]]
+    kind: ratio
+    formula: "operating_cash_flow / current_liabilities"
+
+  - name: debt_to_equity
+    aliases: [debt to equity, debt-to-equity, debt to equity ratio]
+    requires: [[long_term_debt_noncurrent, stockholders_equity], [total_liabilities, stockholders_equity]]
+    kind: ratio
+    formula: "long_term_debt_noncurrent / stockholders_equity"
+
+  - name: asset_turnover
+    aliases: [asset turnover, total asset turnover]
+    requires: [[revenue, total_assets]]
+    kind: ratio
+    formula: "revenue / total_assets"
+
+  - name: inventory_turnover
+    aliases: [inventory turnover]
+    requires: [[cost_of_revenue, inventory]]
+    kind: ratio
+    formula: "cost_of_revenue / inventory"
+
+  - name: free_cash_flow
+    aliases: [free cash flow, fcf]
+    requires: [[operating_cash_flow, capital_expenditure]]
+    kind: ratio
+    formula: "operating_cash_flow - capital_expenditure"

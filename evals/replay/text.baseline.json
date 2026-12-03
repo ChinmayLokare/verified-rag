@@ -1,11 +1,11 @@
 {
   "questions": 10,
-  "answered": 1,
-  "correct": 1,
+  "answered": 2,
+  "correct": 2,
   "wrong": 0,
   "grades": {
-    "correct": 1,
+    "correct": 2,
     "correct_refusal": 2,
-    "refused": 7
+    "refused": 6
   }
 }

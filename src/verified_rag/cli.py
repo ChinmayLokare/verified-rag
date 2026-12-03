@@ -264,7 +264,8 @@ def _ask(settings: Settings, question: str, pack: str) -> int:
             for ref, source in zip(claim.evidence, claim.sources, strict=False):
                 print(f"      {ref}: {source}")
         print()
-        print(f"verified {stats}")
+        conf = f", confidence {outcome.confidence:.2f}" if outcome.confidence is not None else ""
+        print(f"verified {stats[:-1]}{conf})")
         return 0
     print(f"Can't answer: {outcome.refusal_reason}")
     for problem in outcome.verification_problems[:5]:

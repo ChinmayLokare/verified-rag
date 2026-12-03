@@ -180,3 +180,123 @@ def build_golden(
 
 def build_financebench(raw_dir: Path, pack: Pack, scope: Scope = "ours") -> FinanceBenchSubset:
     return load_financebench(download_financebench(raw_dir), pack.spec, scope)
+
+
+# --- calibration set (M5) ------------------------------------------------------------------------
+
+CALIB_YEARS = list(range(2018, 2026))
+CALIB_LOOKUPS = [
+    ("revenue", "revenue"),
+    ("net_income", "net income"),
+    ("operating_income", "operating income"),
+    ("total_assets", "total assets"),
+    ("operating_cash_flow", "operating cash flow"),
+    ("cost_of_revenue", "cost of revenue"),
+    ("eps_diluted", "diluted earnings per share"),
+    ("capital_expenditure", "capital expenditure"),
+]
+CALIB_MARGINS = [
+    ("operating margin", "op / rev * 100", "operating_income"),
+    ("net margin", "ni / rev * 100", "net_income"),
+    ("gross margin", "gp / rev * 100", "gross_profit"),
+]
+CALIB_REFUSALS = [
+    "What was Tesla's revenue in fiscal {y}?",
+    "What was {c}'s revenue in fiscal 1987?",
+    "What will {c}'s net income be in fiscal 2031?",
+    "Should I buy {c} shares before fiscal {y} results?",
+    "What is {c}'s stock price today?",
+    "Why did {c}'s revenue triple in fiscal {y}?",
+]
+
+
+def build_calib(
+    conn: psycopg.Connection, pack: Pack, limits: QueryLimits, seed: int = 13, size: int = 140
+) -> list[EvalQuestion]:
+    """A larger, harder generated set for choosing the confidence threshold (M5).
+
+    Mixes lookups across years, quarters, growth, margins (held to the pack's metric rules),
+    cross-company differences and should-refuse traps. Expected values come from the facts
+    table through the same lookups and calculator the system uses.
+    """
+    rng = random.Random(seed)  # noqa: S311 - sampling questions, not security
+    names = friendly_names(pack)
+    tickers = sorted(names)
+    out: list[EvalQuestion] = []
+
+    def figure(qid: str, text: str, spec: dict[str, Any] | None = None,
+               calc: dict[str, Any] | None = None) -> None:  # fmt: skip
+        try:
+            if spec is not None:
+                operand, ref = _lookup(conn, pack, limits, spec)
+                expected = Expected(value=operand.value, unit=operand.unit, source=ref)
+            else:
+                assert calc is not None  # noqa: S101
+                operands: dict[str, Operand] = {}
+                refs: list[str] = []
+                for name, part in calc["inputs"].items():
+                    operands[name], ref = _lookup(conn, pack, limits, part)
+                    refs.append(f"{name}={ref}")
+                result = evaluate(calc["expression"], operands)
+                expected = Expected(value=result.value, unit=result.unit,
+                                    source=f"{calc['expression']}: {', '.join(refs)}")  # fmt: skip
+        except (BuildError, ValueError):
+            return  # missing or ambiguous data: not a fair question
+        out.append(EvalQuestion(id=qid, source="calib", kind="figure", question=text,
+                                expected=expected))  # fmt: skip
+
+    def pick() -> tuple[str, int]:
+        return rng.choice(tickers), rng.choice(CALIB_YEARS)
+
+    while len(out) < size * 45 // 100:  # lookups, some quarterly
+        t, y = pick()
+        concept, phrase = rng.choice(CALIB_LOOKUPS)
+        if rng.random() < 0.2:
+            q = rng.choice(["Q1", "Q2", "Q3"])
+            figure(
+                f"lookup-{t}-{concept}-{y}{q}",
+                f"What was {names[t]}'s {phrase} in {q} of fiscal {y}?",
+                {"company": t, "concept": concept, "year": y, "period": q},
+            )
+        else:
+            figure(f"lookup-{t}-{concept}-{y}", f"What was {names[t]}'s {phrase} in fiscal {y}?",
+                   {"company": t, "concept": concept, "year": y})  # fmt: skip
+    while len(out) < size * 65 // 100:  # growth
+        t, y = pick()
+        concept, phrase = rng.choice(CALIB_LOOKUPS[:3])
+        figure(f"growth-{t}-{concept}-{y}",
+               f"By what percent did {names[t]}'s {phrase} change"
+               f" from fiscal {y - 1} to fiscal {y}?",
+               calc={"expression": "(a - b) / b * 100", "inputs": {
+                   "a": {"company": t, "concept": concept, "year": y},
+                   "b": {"company": t, "concept": concept, "year": y - 1}}})  # fmt: skip
+    while len(out) < size * 80 // 100:  # margins
+        t, y = pick()
+        metric, expression, numerator = rng.choice(CALIB_MARGINS)
+        top = expression.split(" ", 1)[0]
+        figure(f"margin-{t}-{metric.replace(' ', '_')}-{y}",
+               f"What was {names[t]}'s {metric} in fiscal {y}?",
+               calc={"expression": expression, "inputs": {
+                   top: {"company": t, "concept": numerator, "year": y},
+                   "rev": {"company": t, "concept": "revenue", "year": y}}})  # fmt: skip
+    while len(out) < size * 88 // 100:  # cross-company differences
+        a, b = rng.sample(tickers, 2)
+        y = rng.choice(CALIB_YEARS)
+        figure(f"diff-{a}-{b}-{y}",
+               f"How much higher or lower was {names[a]}'s revenue"
+               f" than {names[b]}'s in fiscal {y}?",
+               calc={"expression": "a - b", "inputs": {
+                   "a": {"company": a, "concept": "revenue", "year": y},
+                   "b": {"company": b, "concept": "revenue", "year": y}}})  # fmt: skip
+    i = 0
+    while len(out) < size:  # should-refuse traps
+        t, y = pick()
+        template = CALIB_REFUSALS[i % len(CALIB_REFUSALS)]
+        out.append(EvalQuestion(id=f"refuse-{i}", source="calib", kind="refuse",
+                                question=template.format(c=names[t], y=y)))  # fmt: skip
+        i += 1
+    # De-duplicate ids (random picks can repeat), keeping the first.
+    unique: dict[str, EvalQuestion] = {}
+    for q in out:
+        unique.setdefault(q.id, q)
+    return list(unique.values())

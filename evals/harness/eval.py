@@ -31,6 +31,7 @@ from typing import Any, Literal, cast
 import psycopg
 
 from evals.harness.build import (
+    build_calib,
     build_financebench,
     build_golden,
     build_smoke,
@@ -67,7 +68,7 @@ from verified_rag.store.db import QueryLimits, connect
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "results"
 REPLAY_DIR = ROOT / "replay"
-SET_NAMES = ("smoke", "text", "golden", "financebench")
+SET_NAMES = ("smoke", "text", "golden", "financebench", "calib")
 Mode = Literal["live", "record", "replay"]
 
 
@@ -196,6 +197,8 @@ def build_set(
         return build_text(conn, pack)
     if set_name == "golden":
         return build_golden(conn, pack, limits)
+    if set_name == "calib":
+        return build_calib(conn, pack, limits)
     subset = build_financebench(settings.raw_dir, pack, scope)  # type: ignore[arg-type]
     print(f"FinanceBench '{scope}': {len(subset.questions)} kept, {len(subset.excluded)} excluded")
     return subset.questions

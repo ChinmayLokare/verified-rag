@@ -133,6 +133,9 @@ def test_wrong_number_gets_one_retry_then_refusal(db: tuple[Settings, Any]) -> N
 
 def test_retry_can_fix_the_answer(db: tuple[Settings, Any]) -> None:
     settings, (conn, entity, concept) = db
+    # The retry mechanism itself; with the calibrated threshold (M5) a retried answer, at
+    # confidence 0.70, is refused (test_low_confidence_answers_are_refused).
+    settings = settings.model_copy(update={"agent_min_confidence": 0.0})
     model = ScriptedModel(
         steps=[
             *_lookup_steps(entity, concept),
@@ -454,3 +457,32 @@ def test_a_database_timeout_becomes_a_refusal_not_a_crash(db: tuple[Settings, An
     assert out.status == "refused"
     assert out.refusal_reason is not None
     assert "verifier could not run" in out.refusal_reason
+
+
+def test_low_confidence_answers_are_refused(db: tuple[Settings, Any]) -> None:
+    """A retried answer scores 0.70 (retry -0.25, a third model call -0.05): refused under 0.8."""
+    settings, (conn, entity, concept) = db
+    settings = settings.model_copy(update={"agent_min_confidence": 0.8})
+    wrong = submit("Example Corp's revenue in fiscal 2024 was 1,300 USD.", "Revenue was 1,300 USD")
+    right = submit("Example Corp's revenue in fiscal 2024 was 1,200 USD.", "Revenue was 1,200 USD")
+    model = ScriptedModel(steps=[*_lookup_steps(entity, concept), wrong, right])
+    out = ask("What was Example Corp's revenue in fiscal 2024?", settings, model=model, conn=conn)
+    assert out.status == "refused"
+    assert out.confidence == 0.7
+    assert out.refusal_reason is not None
+    assert "below the 0.80 threshold" in out.refusal_reason
+    assert out.signals["retries"] == 1
+
+
+def test_confidence_is_reported_on_answers(db: tuple[Settings, Any]) -> None:
+    settings, (conn, entity, concept) = db
+    model = ScriptedModel(
+        steps=[
+            *_lookup_steps(entity, concept),
+            submit("Example Corp's revenue in fiscal 2024 was 1,200 USD.", "Revenue was 1,200 USD"),
+        ]
+    )
+    out = ask("What was Example Corp's revenue in fiscal 2024?", settings, model=model, conn=conn)
+    assert out.status == "answered"
+    assert out.confidence == 1.0
+    assert out.signals["min_resolution"] == 1.0

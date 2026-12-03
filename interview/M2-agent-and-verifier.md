@@ -5,6 +5,10 @@
 **Status:** ✅ Done (commit `0541fd4`, branch `m2-agent-verifier`)
 **Reading time:** about 25 minutes. Every level ends with a ✅ "check yourself" question.
 
+> **🔄 Changed in M5** (details in [M5-calibration.md](M5-calibration.md)):
+> - Every verified answer gets a confidence score. A number answer below **0.95** is refused, so an answer that needed a retry (0.70: a retry and a third model call) is now refused even though it passed verification.
+> - Claims that name a metric ("operating margin") must cite evidence built from its concepts (pack `metrics.yaml`), and "FY22"-style labels must be years of the evidence.
+
 > **🔄 Changed in M3** (details in [M3-text-path.md](M3-text-path.md)):
 > - The guard also sorts questions into **figure / reason / mixed**, and the model is only offered the matching tools. Figure questions get exactly the M2 tools, so the M2 flow below is unchanged.
 > - A refusal now also lists the verifier's problems from a failed attempt, even when the model gives up on its retry.

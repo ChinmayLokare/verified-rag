@@ -18,13 +18,13 @@ from verified_rag.agent.models import ModelConfigError, build_chat_model
 from verified_rag.agent.prompts import system_prompt
 from verified_rag.agent.tools import AgentTools, TextTools, ToolRunner
 from verified_rag.config import Settings
-from verified_rag.packs.interface import SectionSpec
+from verified_rag.packs.interface import MetricSpec, SectionSpec
 from verified_rag.packs.loader import load_pack
 from verified_rag.store.db import QueryLimits, connect
 from verified_rag.text.models import Embedder, FastEmbedder, FastReranker, Reranker
 from verified_rag.text.search import SearchConfig
 from verified_rag.verify.evidence import load_evidence
-from verified_rag.verify.verifier import AnyEvidence, SupportJudge
+from verified_rag.verify.verifier import AnyEvidence, MetricRule, SupportJudge
 
 EvidenceLoader = Callable[[list[str]], Mapping[str, AnyEvidence]]
 
@@ -35,6 +35,22 @@ class AskHooks:
 
     wrap_tools: Callable[[ToolRunner], ToolRunner] | None = None
     wrap_evidence: Callable[[EvidenceLoader], EvidenceLoader] | None = None
+
+
+def metric_rules(metrics: tuple[MetricSpec, ...]) -> tuple[MetricRule, ...]:
+    return tuple(
+        MetricRule(
+            name=m.name,
+            aliases=m.aliases,
+            requires=tuple(frozenset(option) for option in m.requires),
+            percent_only=m.kind == "percent",
+        )
+        for m in metrics
+    )
+
+
+def metric_hints(metrics: tuple[MetricSpec, ...]) -> str:
+    return "\n".join(f"- {m.aliases[0]} = {m.formula}" for m in metrics if m.formula)
 
 
 def text_tools(settings: Settings, sections: tuple[SectionSpec, ...]) -> TextTools:
@@ -98,7 +114,9 @@ def ask(
         deps = AgentDeps(
             model=chat,
             tools=runner,
-            system_prompt=system_prompt(pack.spec.display_name, pack.prompt),
+            system_prompt=system_prompt(
+                pack.spec.display_name, pack.prompt, metric_hints(pack.spec.metrics)
+            ),
             load_evidence=loader,
             max_model_calls=settings.agent_max_model_calls,
             timeout_s=settings.agent_timeout_s,
@@ -108,6 +126,9 @@ def ask(
             output_usd_per_mtok=settings.llm_output_usd_per_mtok,
             progress=progress,
             judge=judge or (ModelSupportJudge(chat) if settings.verify_text_judge else None),
+            metrics=metric_rules(pack.spec.metrics),
+            min_confidence=settings.agent_min_confidence,
+            min_confidence_textual=settings.agent_min_confidence_textual,
         )
         graph = build_graph(deps)
         config: Any = {

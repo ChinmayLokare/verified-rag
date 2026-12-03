@@ -1,0 +1,45 @@
+{
+  "set": "calib",
+  "model": "ollama:qwen2.5:3b",
+  "target_wrong_rate": 0.02,
+  "threshold": 0.95,
+  "folds": [
+    {
+      "choose_on": "A",
+      "threshold": 0.0,
+      "on_A": {
+        "threshold": 0.0,
+        "answered": 32,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.5246
+      },
+      "held_out_B": {
+        "threshold": 0.0,
+        "answered": 34,
+        "wrong": 1,
+        "wrong_rate": 0.0294,
+        "coverage": 0.5574
+      }
+    },
+    {
+      "choose_on": "B",
+      "threshold": 0.95,
+      "on_B": {
+        "threshold": 0.95,
+        "answered": 33,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.541
+      },
+      "held_out_A": {
+        "threshold": 0.95,
+        "answered": 32,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.5246
+      }
+    }
+  ],
+  "date": "20261203T211742Z"
+}

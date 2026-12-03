@@ -38,6 +38,7 @@ VerifiedRAG keeps the model away from every step that decides correctness:
 | Choose which tool to call | Do all arithmetic (`Decimal`, unit and period checks) |
 | Write the final sentence | Verify every number, year and company in the answer |
 | | Check every text claim's names and words against its passage, and every quote word for word |
+| | Score confidence, and refuse below a threshold chosen on held-out data |
 | | Refuse when verification fails |
 
 ## How it works
@@ -78,12 +79,14 @@ All from the eval harness ([evals/](evals/)) on **free local models**: `qwen2.5:
 
 Both systems answer about as often; VerifiedRAG is right when it answers. Its one wrong FinanceBench answer reports income growth as a "margin change": a real number with the wrong meaning ([ADR-12](docs/adr/0012-eval-harness-and-replay-gate.md)). FinanceBench also found four other ways a verified answer could be wrong, each now blocked by a code check. Coverage is low on hard questions because the 3B model often can't produce a verifiable answer, and the system refuses instead of guessing. These are small sets; counts are shown alongside rates.
 
+**Calibration** (139 generated questions; threshold chosen 2-fold on held-out halves, [ADR-13](docs/adr/0013-confidence-and-metric-rules.md)): every verified answer gets a confidence score. The threshold **0.95** keeps 65 of 66 verified answers and removes the only wrong one (wrong-answer rate 1.5% → 0%). On other sets it cost a few correct answers (smoke 1, FinanceBench 2). Metric definitions in the finance pack (operating margin = operating income ÷ revenue, …) now block a real number presented as the wrong metric, the one wrong FinanceBench answer from M4.
+
 **Retrieval** (100 template questions over 10 companies; a hit means a top passage is from the right 10-K section): hybrid search plus reranker reaches **0.99 hit@4** (keyword only 0.84, vector only 0.98).
 
 ## Engineering practices
 
 - **Safety by design:** bound SQL parameters only, least-privilege database role, retrieved text labeled as untrusted content (a prompt-injection boundary), no secrets in the repo.
-- **Testing:** 247 tests, including integration tests against a real Postgres. Agent tests run on a scripted fake model, so the suite is deterministic and makes no paid API calls.
+- **Testing:** 267 tests, including integration tests against a real Postgres. Agent tests run on a scripted fake model, so the suite is deterministic and makes no paid API calls.
 - **Evals in CI, for free:** a record-and-replay harness stores every model reply and tool result from a local run; CI replays them through the real agent and verifier code (about 9 s, no model, no cost) and fails if answers get worse. A test proves the gate catches a deliberately broken verifier.
 - **Red-team suite in CI:** a scripted *compromised* model tries prompt injection, SQL and code in tool arguments, and figures from memory; every case is blocked by a code defense (OWASP LLM01/05/06/09).
 - **CI:** Ruff lint and format checks, strict Pyright, and pytest against a Postgres service on every push to `main` and every pull request.
@@ -103,8 +106,8 @@ Python 3.12 · LangGraph · LangChain · Ollama (local) / Claude (optional) · f
 | ✅ | **M2** Agent + verifier | LangGraph agent, deterministic verifier, refusal path, eval harness |
 | ✅ | **M3** Text path | 10-K text → sections → chunks; hybrid search + reranker; text claims checked against their passages |
 | ✅ | **M4** Evals | FinanceBench, golden set, naive baseline, replay CI gate, red team |
-| 🚧 | **M5** Calibration | Confidence score, refusal threshold, pack metric formulas |
-| ⏳ | **M6** Production | AWS (Terraform), auth, MCP server, web UI |
+| ✅ | **M5** Calibration | Confidence score, threshold chosen on held-out data, pack metric rules |
+| 🚧 | **M6** Production | AWS (Terraform), auth, MCP server, web UI |
 
 ## Quickstart
 
@@ -129,6 +132,7 @@ uv run vrag ask "How exposed is Coca-Cola to changes in interest rates?"
 uv run python -m evals.harness.eval --set golden --mode replay   # replayed eval, no model needed
 uv run python -m evals.harness.eval --set golden --system naive  # the naive RAG baseline
 uv run python -m evals.harness.retrieval             # retrieval eval (no model calls)
+uv run python -m evals.harness.calibrate             # choose the confidence threshold (replayed, free)
 ```
 
 ## Project layout

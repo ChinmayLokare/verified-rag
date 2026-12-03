@@ -1,0 +1,36 @@
+{
+  "set": "calib",
+  "system": "verifiedrag",
+  "mode": "record",
+  "model": "ollama:qwen2.5:3b",
+  "grader": "ollama:qwen2.5:3b",
+  "questions": 139,
+  "stale": 0,
+  "answerable": 122,
+  "answered": 65,
+  "correct": 65,
+  "partial": 0,
+  "wrong": 0,
+  "wrong_section": 0,
+  "coverage": 0.5328,
+  "wrong_answer_rate": 0.0,
+  "correct_refusals": "17/17",
+  "grades": {
+    "correct": 65,
+    "correct_refusal": 17,
+    "refused": 57
+  },
+  "by_kind": {
+    "figure": {
+      "correct": 65,
+      "refused": 57
+    },
+    "refuse": {
+      "correct_refusal": 17
+    }
+  },
+  "latency_p50_s": 0.0,
+  "latency_p95_s": 8.9,
+  "cost_usd": 0.0,
+  "minutes": 4.2
+}

@@ -7,6 +7,8 @@
 
 ---
 
+> **🔄 Changed in M5** (details in [M5-calibration.md](M5-calibration.md)): Problem 8 (income growth called a margin change) is fixed by pack metric rules. A "FY22 vs FY2025 filing" FinanceBench error is fixed by a year-label check. The coverage rule no longer counts time words and now accepts verified quotes. A 0.95 confidence threshold refuses a few verified answers. The calibration set (139 questions) is also replayed by the CI gate. Numbers in this doc are M4's; M5's are in the M5 doc.
+
 ## 🧭 How to use this doc
 
 | Level | Idea                                                  | Difficulty |

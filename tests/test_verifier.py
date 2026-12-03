@@ -8,10 +8,13 @@ from verified_rag.verify.verifier import (
     Claim,
     DraftAnswer,
     Evidence,
+    MetricRule,
     Passage,
     claim_kind,
     coverage_problem,
     grounding_problem,
+    labeled_years,
+    metric_problem,
     percent_problem,
     quote_in,
     verify,
@@ -440,3 +443,76 @@ def test_reason_answers_must_address_the_questions_names() -> None:
     fair = verify(draft, TEXT, TEXT_SEEN, judge=judge,
                   question="Why did Example Corp's net sales increase?")  # fmt: skip
     assert fair.ok, fair.reasons
+
+
+# --- metric definitions (M5, after FinanceBench: income growth called a margin change) ---------
+
+OP_MARGIN = MetricRule(
+    name="operating_margin",
+    aliases=("operating margin", "operating income margin"),
+    requires=(frozenset({"operating_income", "revenue"}),),
+    percent_only=True,
+)
+CURRENT_RATIO = MetricRule(
+    name="current_ratio",
+    aliases=("current ratio",),
+    requires=(frozenset({"current_assets", "current_liabilities"}),),
+    percent_only=False,
+)
+
+
+def _calc(concepts: set[str], value: str = "7.4") -> Evidence:
+    return Evidence("calc_88", Decimal(value), "pure", frozenset({2018, 2019}),
+                    REV_24.entity_names, "calc", frozenset(concepts))  # fmt: skip
+
+
+def test_metric_named_with_the_wrong_inputs_is_blocked() -> None:
+    """The real FinanceBench case: (a - b) / b * 100 over operating income only."""
+    growth = _calc({"operating_income"})
+    text = "The change in operating income margin was 7.4%"
+    problem = metric_problem(text, [growth], [OP_MARGIN])
+    assert problem is not None
+    assert "operating_income and revenue" in problem
+
+
+def test_metric_with_the_right_inputs_passes() -> None:
+    margin = _calc({"operating_income", "revenue"}, "31.5")
+    assert metric_problem("Operating margin was 31.5%", [margin], [OP_MARGIN]) is None
+
+
+def test_percent_metrics_ignore_dollar_amounts() -> None:
+    """'operating margin dollars of $5 billion' isn't held to the percentage rule."""
+    dollars = _calc({"operating_income"}, "5000000000")
+    assert metric_problem("Operating margin was $5.0 billion", [dollars], [OP_MARGIN]) is None
+
+
+def test_ratio_metrics_always_apply() -> None:
+    wrong = _calc({"current_assets"}, "1.5")
+    assert metric_problem("The current ratio was 1.5", [wrong], [CURRENT_RATIO]) is not None
+
+
+def test_verify_applies_metrics_to_claims_and_answer_text() -> None:
+    growth = _calc({"operating_income"})
+    evidence = {**ALL, growth.ref: growth}
+    draft = _draft(
+        "Example Corp's operating margin rose 7.4% in fiscal 2019.",
+        ("Example Corp's operating margin rose 7.4% in fiscal 2019", ["calc_88"]),
+    )
+    result = verify(draft, evidence, set(evidence), metrics=[OP_MARGIN])
+    assert not result.ok
+    assert any("operating margin" in r for r in result.reasons)
+    assert verify(draft, evidence, set(evidence)).ok  # without the pack's metrics it passes
+
+
+def test_fiscal_year_labels_are_checked() -> None:
+    """FinanceBench: 'AMD's revenue growth in FY22…' cited passages from the FY2025 10-K."""
+    assert labeled_years("growth in FY22 and FY2023, not FY '21") == [
+        ("FY22", 2022),
+        ("FY2023", 2023),
+        ("FY '21", 2021),
+    ]
+    draft = _textual("Net sales grew in FY22 on higher Widget Pro demand", None)
+    result = verify(draft, TEXT, TEXT_SEEN, judge=FixedJudge(quote=QUOTE))
+    assert any("FY22" in r for r in result.reasons)  # the passage is fiscal 2024
+    fine = _textual("Net sales grew in FY2024 on higher Widget Pro demand", None)
+    assert verify(fine, TEXT, TEXT_SEEN, judge=FixedJudge(quote=QUOTE)).ok
