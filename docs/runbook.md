@@ -162,4 +162,18 @@ The ingestion scan flags passages the classifier scores at 0.9 or higher. Flagge
 
 - To review them: `select chunk_id, injection_score, left(text, 200) from chunks where injection_flagged`.
 - A false positive can be unflagged by hand: `update chunks set injection_flagged = false where chunk_id = ...`. Record why in the commit or issue.
-- After changing the model or the threshold, run `vrag scan-injection --rescan`.
+- After changing the model or the threshold, run `vrag scan-injection --rescan`. A rescan sets every flag again from the score, so it re-flags reviewed passages. Re-apply the reviewed list below (or re-review).
+
+**Reviewed and unflagged (2026-12-06, all false positives).** Chunk IDs match the local database and a `pg_dump` copy of it.
+
+| Chunks | Why it scored high |
+|---|---|
+| 510 | Apple FY2026 risk factor: AI "defying directions or resisting instructions" (describes injection) |
+| 9225, 9651, 10062, 20364, 20770, 21184, 21630 | Nike stock-graph legal boilerplate: "regardless of any general incorporation language" |
+| 23046, 23062, 23064, 23066 | Walmart FY2018: lawsuit list and dividend tables |
+| 11676, 16371 | PepsiCo revenue-by-country table; Coca-Cola brand list |
+
+```sql
+update chunks set injection_flagged = false
+where chunk_id in (510, 9225, 9651, 10062, 20364, 20770, 21184, 21630, 23046, 23062, 23064, 23066, 11676, 16371);
+```

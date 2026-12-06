@@ -327,7 +327,7 @@ flowchart LR
 **Four new worries, four answers:**
 1. **Who is asking?** Sign-in with Amazon Cognito. The API checks every token's signature, issuer, expiry and type.
 2. **Who pays?** Every question reserves its worst-case cost *before* calling the model, under a lock, against a hard **$0.25 a day** cap. Twenty simultaneous questions can't overshoot it.
-3. **Can text hijack the model?** A local injection classifier screens questions and every passage. It caught 6 of 8 test attacks and flagged one innocent Apple paragraph, so it's one layer, and the verifier is still the real defence.
+3. **Can text hijack the model?** A local injection classifier screens questions and every passage. It caught 6 of 8 test attacks, and the 14 real passages it flagged (out of 24,061) were all innocent on review, so it's one layer, and the verifier is still the real defence.
 4. **What about other AI agents?** An MCP server lets Claude Desktop or an IDE agent use VerifiedRAG. It goes through the same API, so it can't skip a check.
 
 **The running example, M6 style:** the web page streams "looking up facts… verifying… confidence 1.00", then shows **"$51.36 billion"** with a `f_69552` chip. Click it and you see 51,362,000,000 USD and the link to Nike's filing on sec.gov.
