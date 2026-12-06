@@ -1,11 +1,11 @@
-# The Story of VerifiedRAG: One Question, Six Milestones
+# The Story of VerifiedRAG: One Question, Seven Milestones
 
 > **One sentence:** I built a system that answers questions about company filings, and it never gives you a number or a reason it can't prove.
 
-**Reading time:** about 30 minutes, in 8 short chapters. Each chapter ends with a 🔗 **link** to the next, so you can feel how every milestone grew out of the one before.
+**Reading time:** about 30 minutes, in 9 short chapters. Each chapter ends with a 🔗 **link** to the next, so you can feel how every milestone grew out of the one before.
 
 **How to use this doc:**
-- Read it **first**, before the milestone docs. It's the map; [M0](M0-skeleton.md), [M1](M1-facts-path.md), [M2](M2-agent-and-verifier.md), [M3](M3-text-path.md), [M4](M4-evals.md) and [M5](M5-calibration.md) are the territory.
+- Read it **first**, before the milestone docs. It's the map; [M0](M0-skeleton.md), [M1](M1-facts-path.md), [M2](M2-agent-and-verifier.md), [M3](M3-text-path.md), [M4](M4-evals.md), [M5](M5-calibration.md) and [M6](M6-production.md) are the territory.
 - In an interview, this is the story you **tell**. The milestone docs are where you go when they ask "how exactly?".
 
 ---
@@ -20,7 +20,8 @@ flowchart LR
     M2 --> M3["📄 M3<br/>Answer 'why'<br/>from the text"]
     M3 --> M4["📊 M4<br/>Measure it honestly<br/>(baseline, benchmark, CI)"]
     M4 --> M5["🎚️ M5<br/>How sure is it?<br/>(confidence, threshold)"]
-    M5 --> E["🔭 Next<br/>Production"]
+    M5 --> M6["🌐 M6<br/>Open the doors safely<br/>(API, limits, web, AWS)"]
+    M6 --> E["🔭 Next<br/>Real users"]
 ```
 
 **The one question that runs through every chapter:**
@@ -33,6 +34,7 @@ flowchart LR
 | M3 | "**Why** did Nike's revenue change in fiscal 2024?" | passage `chunk_9248` from Nike's MD&A, every claim checked |
 | M4 | All of the above as **eval questions**, compared with naive RAG | VerifiedRAG 3.4% wrong vs. naive RAG 68% |
 | M5 | The same answer, now with a **confidence score** | "$51.36 billion", confidence 1.00 |
+| M6 | The same question from a **web page**, signed in, streamed live | "$51.36 billion"; click `f_69552` to see the filing |
 
 ---
 
@@ -310,17 +312,43 @@ flowchart LR
 
 ---
 
+## 🌐 Chapter 7, M6: Open the doors, safely
+
+**🎯 Goal:** see what changes when strangers, not just me, can ask questions.
+
+```mermaid
+flowchart LR
+    U["browser or<br/>another AI agent"] --> A["API:<br/>who are you?<br/>within limits?"]
+    A --> G["guard:<br/>an injection attempt?"]
+    G --> S["the same agent<br/>+ verifier"]
+    S --> U
+```
+
+**Four new worries, four answers:**
+1. **Who is asking?** Sign-in with Amazon Cognito. The API checks every token's signature, issuer, expiry and type.
+2. **Who pays?** Every question reserves its worst-case cost *before* calling the model, under a lock, against a hard **$0.25 a day** cap. Twenty simultaneous questions can't overshoot it.
+3. **Can text hijack the model?** A local injection classifier screens questions and every passage. It caught 6 of 8 test attacks and flagged one innocent Apple paragraph, so it's one layer, and the verifier is still the real defence.
+4. **What about other AI agents?** An MCP server lets Claude Desktop or an IDE agent use VerifiedRAG. It goes through the same API, so it can't skip a check.
+
+**The running example, M6 style:** the web page streams "looking up facts… verifying… confidence 1.00", then shows **"$51.36 billion"** with a `f_69552` chip. Click it and you see 51,362,000,000 USD and the link to Nike's filing on sec.gov.
+
+**Where it runs:** AWS Lambda (it costs nothing when idle) with Claude Haiku 5.5, a free Neon database, and secrets in Parameter Store. Everything is Terraform; alarms and a budget email me. It's built and tested locally, and the deploy waits on accounts and keys.
+
+🔗 **Link to what's next:** it can be used. The next question is what real users break.
+
+---
+
 ## 🔭 Epilogue: what's next
 
 ```mermaid
 flowchart LR
-    M5["✅ M5<br/>calibrated:<br/>threshold 0.95"] --> M6["M6 Production<br/>AWS, API, MCP server,<br/>under $10/month"]
-    M6 --> M7["M7 Users<br/>real questions,<br/>failures become tests"]
+    M6["✅ M6<br/>API, limits, web,<br/>MCP, Terraform"] --> D["Deploy<br/>Neon + Haiku,<br/>recalibrate"]
+    D --> M7["M7 Users<br/>real questions,<br/>failures become tests"]
 ```
 
 | Milestone | The question it answers |
 |---|---|
-| **M6** | "Can other people use it, safely and cheaply?" |
+| **Deploy** | "Does it hold up on Claude Haiku and real infrastructure?" (eval and recalibration first) |
 | **M7** | "What breaks with real users, and does each failure become a test?" |
 
 ---

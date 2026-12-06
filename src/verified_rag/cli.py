@@ -82,6 +82,15 @@ def _parser() -> argparse.ArgumentParser:
         help="read the filings for these fiscal years instead of the most recent ones",
     )
 
+    lg = commands.add_parser("login", help="sign in to the deployed API (Cognito) for vrag-mcp")
+    lg.add_argument("--username", required=True)
+
+    sc = commands.add_parser(
+        "scan-injection", help="score passages with the injection classifier; flag risky ones"
+    )
+    sc.add_argument("--rescan", action="store_true", help="score every chunk again")
+    sc.add_argument("--limit", type=int, help="stop after this many chunks")
+
     re_ = commands.add_parser("resolve-entity", help="show entity candidates for a name")
     re_.add_argument("name")
     rc = commands.add_parser("resolve-concept", help="show concept candidates for a phrase")
@@ -141,6 +150,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _ingest(settings, args)
         if args.command == "ingest-text":
             return _ingest_text(settings, args)
+        if args.command == "login":
+            return _login(settings, args.username)
+        if args.command == "scan-injection":
+            return _scan_injection(settings, rescan=args.rescan, limit=args.limit)
         if args.command == "ask":
             return _ask(settings, args.question, args.pack)
         with connect(settings.database_url) as conn:
@@ -213,6 +226,8 @@ def _ingest_text(settings: Settings, args: argparse.Namespace) -> int:
         )
     failed = sum(1 for r in report.results if not r.ok)
     print(f"{len(report.results) - failed} documents ok, {failed} failed")
+    if not args.dry_run and settings.injection_classifier:
+        _scan_injection(settings, rescan=False, limit=None)
     if args.dry_run:
         for r in report.results:
             if r.ok:
@@ -409,6 +424,60 @@ def _print_passage(row: ChunkRow, *, full: bool) -> None:
     if full:
         print(f"  {row.source_uri}")
     print()
+
+
+def _login(settings: Settings, username: str) -> int:
+    import getpass
+
+    from verified_rag.mcp.client import TOKEN_FILE, ApiError, cognito_auth, save_tokens
+
+    if not (settings.cognito_region and settings.cognito_client_id):
+        print("set COGNITO_REGION and COGNITO_CLIENT_ID (terraform output)", file=sys.stderr)
+        return 1
+    password = getpass.getpass(f"password for {username}: ")
+    try:
+        tokens = cognito_auth(
+            settings.cognito_region,
+            settings.cognito_client_id,
+            "USER_PASSWORD_AUTH",
+            {"USERNAME": username, "PASSWORD": password},
+        )
+    except ApiError as exc:
+        print(f"login failed: {exc.detail}", file=sys.stderr)
+        return 1
+    save_tokens(tokens)
+    print(f"signed in; tokens saved to {TOKEN_FILE}")
+    return 0
+
+
+def _scan_injection(settings: Settings, *, rescan: bool, limit: int | None) -> int:
+    from verified_rag.ingest.injection_scan import ScanReport, scan_chunks
+    from verified_rag.text.injection import OnnxInjectionClassifier
+
+    print(f"scanning passages with {settings.injection_model}...", file=sys.stderr)
+    scorer = OnnxInjectionClassifier(
+        settings.injection_model, settings.model_cache_dir, settings.injection_model_revision
+    )
+    started = time.monotonic()
+
+    def progress(r: ScanReport) -> None:
+        rate = r.scanned / max(time.monotonic() - started, 1e-6)
+        print(f"  {r.scanned} scanned, {len(r.flagged)} flagged ({rate:.0f}/s)", flush=True)
+
+    with connect(settings.database_url) as conn:
+        report = scan_chunks(
+            conn,
+            scorer,
+            model_name=settings.injection_model,
+            threshold=settings.injection_threshold,
+            rescan=rescan,
+            limit=limit,
+            progress=progress,
+        )
+    print(f"{report.scanned} passages scanned, {len(report.flagged)} flagged")
+    for chunk_id in report.flagged[:20]:
+        print(f"  flagged chunk_{chunk_id}")
+    return 0
 
 
 # --- helpers ---------------------------------------------------------------------------------

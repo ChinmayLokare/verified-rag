@@ -29,7 +29,7 @@ All milestones as one story, following one question about Nike from an empty dat
 | ✅ | **M3** Text path | Answer "why" questions from filing text; code checks every claim against its passage | [M3-text-path.md](M3-text-path.md) |
 | ✅ | **M4** Evals | Measured against naive RAG and FinanceBench; a free replay gate in CI | [M4-evals.md](M4-evals.md) |
 | ✅ | **M5** Calibration | A confidence score; a refusal threshold chosen on held-out data; metric rules | [M5-calibration.md](M5-calibration.md) |
-| ⏭️ | M6 Production | AWS, auth, MCP server, frontend | *added when built* |
+| ✅ | **M6** Production | API with sign-in, limits and a spend cap; injection classifier; MCP server; web app; Terraform for AWS | [M6-production.md](M6-production.md) |
 
 ---
 

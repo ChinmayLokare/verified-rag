@@ -1,0 +1,35 @@
+name: Dependency audit
+
+# Known vulnerabilities in locked dependencies (threat model LLM03). Separate from CI so a new
+# upstream advisory shows up here without blocking unrelated changes.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  pull_request:
+    paths: ["uv.lock", "web/package-lock.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: pip-audit
+        run: |
+          uv export --locked --no-hashes --no-dev --extra aws --no-emit-project --format requirements-txt > requirements.txt
+          uvx pip-audit --requirement requirements.txt --no-deps --disable-pip
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (runtime dependencies)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high

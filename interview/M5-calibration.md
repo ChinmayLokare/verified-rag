@@ -48,7 +48,7 @@ flowchart LR
     V -->|passes| C[confidence score<br/>0 to 1]
     C --> T{score ≥ threshold?}
     T -->|yes| OK[✅ answer + confidence]
-    T -->|no| R2[refuse:<br/>"verified, but confidence 0.85<br/>is below 0.95"]
+    T -->|no| R2["refuse:<br/>verified, but confidence 0.85<br/>is below 0.95"]
 ```
 
 - **The verifier** answers "is every number and claim backed by evidence?" It's yes or no, and a no is never shown.

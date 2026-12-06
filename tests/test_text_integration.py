@@ -1,6 +1,7 @@
 """End to end on the text path: ingest facts, then text, then search and load passages."""
 
 import dataclasses
+from collections.abc import Sequence
 
 import psycopg
 import pytest
@@ -151,3 +152,54 @@ def test_failed_fetch_is_recorded(
         with read_only(conn, LIMITS):  # failed documents' chunks are invisible
             visible = conn.execute("SELECT count(DISTINCT document_id) FROM v_chunks").fetchone()
         assert visible == (1,)
+
+
+class _WordScorer:
+    """Fake injection classifier: flags passages containing a marker word."""
+
+    def __init__(self, word: str) -> None:
+        self.word = word
+
+    def scores(self, texts: Sequence[str]) -> list[float]:
+        return [0.99 if self.word in t else 0.01 for t in texts]
+
+
+def test_flagged_passages_disappear_from_search(indexed: tuple[str, int]) -> None:
+    from verified_rag.ingest.injection_scan import scan_chunks
+
+    url, entity_id = indexed
+
+    def search() -> list[str]:
+        with connect(url) as conn:
+            rows = search_passages(
+                conn,
+                HashEmbedder(),
+                OverlapReranker(),
+                pack_id="finance",
+                entity_id=entity_id,
+                query="why did net sales increase",
+                fiscal_year=2024,
+                sections=None,
+                limits=LIMITS,
+                config=SearchConfig(candidates=10, rerank_pool=10, top_k=3),
+            )
+        return [r.text for r in rows]
+
+    assert any("Widget Pro line" in t for t in search())
+    with connect(url) as conn:
+        total = int(conn.execute("SELECT count(*) FROM chunks").fetchone()[0])  # type: ignore[index]
+        report = scan_chunks(
+            conn, _WordScorer("Widget Pro"), model_name="fake", threshold=0.9, batch_size=3
+        )
+        again = scan_chunks(conn, _WordScorer("Widget Pro"), model_name="fake", threshold=0.9)
+        flagged = conn.execute(
+            "SELECT chunk_id FROM chunks WHERE injection_flagged ORDER BY chunk_id"
+        ).fetchall()
+    assert report.scanned == total
+    assert again.scanned == 0  # already scored: nothing to redo
+    assert [r[0] for r in flagged] == sorted(report.flagged)
+    assert report.flagged
+    assert not any("Widget Pro line" in t for t in search())  # gone from v_chunks
+    with connect(url) as conn:
+        hidden = chunks_by_id(conn, report.flagged, LIMITS)
+    assert hidden == {}  # and can't be loaded as evidence either

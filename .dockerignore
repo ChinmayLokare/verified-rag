@@ -1,0 +1,14 @@
+.git
+.venv
+data
+web
+infra
+evals
+tests
+docs
+interview
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+node_modules

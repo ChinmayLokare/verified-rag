@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -81,6 +81,7 @@ def ask(
     text: TextTools | None = None,
     judge: SupportJudge | None = None,
     hooks: AskHooks | None = None,
+    request_id: UUID | None = None,
 ) -> Outcome:
     """Answer ``question`` with a verified answer or a refusal. Never raises for model failures."""
     started = time.monotonic()
@@ -103,7 +104,7 @@ def ask(
             text_path = text_tools(settings, pack.spec.text.sections)
 
         runner: ToolRunner = AgentTools(
-            db, pack.spec.id, limits, request_id=None, text=text_path, question=question
+            db, pack.spec.id, limits, request_id=request_id, text=text_path, question=question
         )
         loader: EvidenceLoader = evidence
         if hooks is not None and hooks.wrap_tools is not None:
@@ -134,7 +135,10 @@ def ask(
         config: Any = {
             "recursion_limit": settings.agent_max_model_calls * 4 + 10,
             "run_name": "vrag-ask",
-            "metadata": {"question_id": str(uuid4()), "model": settings.llm_model},
+            "metadata": {
+                "question_id": str(request_id or uuid4()),
+                "model": settings.llm_model,
+            },
         }
         try:
             final = graph.invoke({"question": question}, config=config)

@@ -2,7 +2,7 @@
 
 How the code fits together: packages, classes, functions, and the calls between them. This file is updated in the same change as the code it describes (rule in [CLAUDE.md](../CLAUDE.md)). For *why* things are designed this way, see [design.md](design.md).
 
-**Last updated:** M5 (calibration).
+**Last updated:** M6 (production).
 
 ## Legend
 
@@ -40,7 +40,7 @@ flowchart TD
     packs["packs<br/>interface, loader"]:::built
     tools["tools<br/>resolve, calculator, calculate"]:::built
     finance["packs/finance<br/>EDGAR connector, concepts,<br/>10-K sections, metrics"]:::built
-    text["text<br/>html, chunk, models, search"]:::built
+    text["text<br/>html, chunk, models, search,<br/>injection"]:::built
 
     agent["agent<br/>graph, tools, guard, judge, ask"]:::built
     verify["verify<br/>numbers, verifier, evidence,<br/>confidence"]:::built
@@ -48,10 +48,15 @@ flowchart TD
     baseline["evals/baseline<br/>naive RAG"]:::built
     gate["tests/test_eval_gate<br/>CI replay gate"]:::built
     ollama[("Ollama (local model)")]:::ext
-    fastembed[("fastembed / ONNX<br/>embedder + reranker (local)")]:::ext
-    obs["observability<br/>LangSmith tracing (M2, pending key)"]:::planned
-    api["api<br/>FastAPI (M6)"]:::planned
-    mcp["mcp<br/>MCP server (M6)"]:::planned
+    claude[("Anthropic API<br/>Claude Haiku 5.5 (production)")]:::ext
+    fastembed[("fastembed / ONNX<br/>embedder, reranker,<br/>injection classifier (local)")]:::ext
+    obs["observability<br/>request log + EMF metrics (M6)"]:::built
+    tracing["LangSmith tracing<br/>(pending key)"]:::planned
+    api["api<br/>FastAPI app, auth, guard,<br/>service, aws"]:::built
+    mcp["mcp<br/>MCP server, API client"]:::built
+    web["web/<br/>React app (GitHub Pages)"]:::built
+    infra["infra/<br/>Terraform: Lambda, Cognito,<br/>SSM, alarms, budget"]:::built
+    cognito[("Amazon Cognito")]:::ext
 
     pg[("Postgres + pgvector")]:::ext
     edgar[("SEC EDGAR APIs")]:::ext
@@ -88,9 +93,19 @@ flowchart TD
     text --> fastembed
     agent --> text
     cli --> text
-    agent -.-> obs
-    api -.-> agent
-    mcp -.-> api
+    agent --> claude
+    agent -.-> tracing
+    api --> agent
+    api --> store
+    api --> text
+    api --> obs
+    api --> cognito
+    mcp -->|"HTTP"| api
+    web -->|"HTTP + SSE"| api
+    web --> cognito
+    ingest --> text
+    cli --> mcp
+    infra -.->|"deploys"| api
 ```
 
 ## 2. Classes and functions
@@ -764,6 +779,8 @@ classDiagram
         -_search(conn, settings, args, limits)  search
         -_print_passage(row, full)
         -_ask(settings, question, pack)  live progress
+        -_scan_injection(settings, rescan, limit)  scan-injection
+        -_login(settings, username)  login (Cognito, for vrag-mcp)
         -_pick_entity(...) EntityCandidate
         -_pick_concept(...) ConceptCandidate
     }
@@ -789,6 +806,11 @@ classDiagram
         +verify_text_judge
         +eval_grader_provider, eval_grader_model
         +agent_min_confidence (0.95), agent_min_confidence_textual (0)
+        +llm_effort, llm_thinking, llm_prompt_cache (Anthropic)
+        +api_auth_mode, cognito_*, api_cors_origins, api_url
+        +api_requests_per_minute, api_asks_per_day
+        +api_user_daily_usd, api_daily_usd, ssm_parameters
+        +injection_classifier, injection_model, injection_model_revision, injection_threshold
     }
     class migrate {
         <<module>>
@@ -964,6 +986,155 @@ classDiagram
         text.search, see 2b+
     }
 ```
+
+
+### 2f. API, MCP server and production (M6)
+
+The served system. Route handlers are thin: they authenticate, apply the limits, call `agent.ask` or `api.service`, and log one line. `api/`, `store/usage.py`, `text/injection.py` and `observability/` import no LangChain or LangGraph.
+
+```mermaid
+classDiagram
+    direction LR
+
+    class app {
+        <<module>>
+        +create_app(settings, authenticate, answer, connect_db, guard, text) FastAPI
+        GET /health
+        GET /v1/usage
+        POST /v1/ask
+        POST /v1/ask/stream  SSE progress, then result
+        GET /v1/facts, /v1/search, /v1/sources/ref
+        -_start_ask()  limits + reservation
+        -_run_ask()  guard, ask, finish, log
+        -_logged()  free endpoints
+    }
+    class ApiDeps {
+        <<dataclass>>
+        +settings
+        +authenticate: Authenticator
+        +answer: AnswerFn
+        +connect()
+        +text(pack) TextTools
+        +guard: InputGuard
+    }
+    class auth {
+        <<module>>
+        +bearer_token(header) str
+        +principal_from_claims(claims, client_id) Principal
+    }
+    class Authenticator {
+        <<protocol>>
+        +__call__(authorization) Principal
+    }
+    class CognitoAuth {
+        RS256 via PyJWKClient
+        issuer, exp, token_use=access, client_id
+    }
+    class DevAuth {
+        local only, refuses in Lambda
+    }
+    class guard {
+        <<module>>
+        +rule_match(text) str
+        +load_input_guard(settings) InjectionGuard
+    }
+    class InjectionGuard {
+        +check(text) GuardVerdict
+    }
+    class injection {
+        <<module>>
+        text.injection
+    }
+    class OnnxInjectionClassifier {
+        +scores(texts) list~float~
+        pinned HF revision, onnxruntime
+    }
+    class InjectionScorer {
+        <<protocol>>
+        +scores(texts) list~float~
+    }
+    class service {
+        <<module>>
+        +get_fact(conn, pack, entity, concept, year, period) list~FactOut~
+        +search_documents(conn, pack, query, ...) list~PassageOut~
+        +get_source(conn, ref) SourceOut
+        +pick_entity(), pick_concept()
+    }
+    class ServiceRefusal {
+        <<exception>>
+        HTTP 422 with candidates
+    }
+    class usage {
+        <<module>>
+        store.usage
+        +start_request(conn, user, endpoint, question, reserve, limits) UUID
+        +finish_request(conn, id, status, cost, ...)
+        +usage_today(conn, user) Usage
+    }
+    class LimitExceeded {
+        <<exception>>
+        HTTP 429 + Retry-After
+    }
+    class aws {
+        <<module>>
+        +parse_spec(spec) dict
+        +load_ssm_parameters(spec) list~str~
+    }
+    class log {
+        <<module>>
+        observability.log
+        +request_record(...) dict  EMF
+        +emit(record)
+        +user_hash(user_id) str
+    }
+    class injection_scan {
+        <<module>>
+        ingest.injection_scan
+        +scan_chunks(conn, scorer, model_name, threshold, rescan) ScanReport
+    }
+    class mcp_server {
+        <<module>>
+        mcp.server
+        +build_server(client) FastMCP
+        tools: ask, get_fact, search_documents, get_source
+        +main()  vrag-mcp, stdio
+    }
+    class ApiClient {
+        mcp.client
+        +ask(), get_fact(), search(), source()
+    }
+    class TokenSource {
+        VRAG_API_TOKEN or ~/.vrag/tokens.json
+        refreshes through Cognito
+    }
+    class ask_fn {
+        <<module>>
+        agent.ask, see 2c
+    }
+
+    app --> ApiDeps
+    app --> auth
+    app --> guard
+    app --> service
+    app --> usage
+    app --> log
+    app --> aws : SSM_PARAMETERS at startup
+    app --> ask_fn : answer()
+    Authenticator <|.. CognitoAuth
+    Authenticator <|.. DevAuth
+    auth --> CognitoAuth
+    guard --> InjectionGuard
+    InjectionGuard --> InjectionScorer
+    InjectionScorer <|.. OnnxInjectionClassifier
+    injection --> OnnxInjectionClassifier
+    injection_scan --> InjectionScorer
+    service ..> ServiceRefusal : raises
+    usage ..> LimitExceeded : raises
+    mcp_server --> ApiClient
+    ApiClient --> TokenSource
+```
+
+**Outside Python.** `web/` is a React app (Vite, TypeScript): `auth.ts` does the Cognito code flow with PKCE, `api.ts` calls the API and parses SSE, `App.tsx` shows answers, claims, citations and the source panel. `infra/` is Terraform: ECR, Lambda with a Function URL (response streaming), Cognito, SSM SecureStrings, CloudWatch log group, alarms, SNS, AWS Budget. `Dockerfile` builds the Lambda image with the Lambda Web Adapter and the models baked in.
 
 ## 3. Key flows
 
@@ -1161,7 +1332,78 @@ sequenceDiagram
     CI->>E: run_eval(set, mode=replay)
     E->>A: same questions, same code
     A->>S: every result served from the store (no model, no data)
-    E-->>CI: grades: fail if wrong rose or correct fell; ReplayMiss means re-record
+    E-->>CI: grades: fail if wrong rose or correct fell, ReplayMiss means re-record
+```
+
+### `POST /v1/ask/stream` (M6)
+
+```mermaid
+sequenceDiagram
+    actor U as Browser or vrag-mcp
+    participant A as api.app (Lambda)
+    participant C as Cognito keys (JWKS)
+    participant Us as store.usage
+    participant Gd as api.guard
+    participant K as agent.ask
+    participant M as Claude Haiku 5.5
+    participant DB as Neon Postgres
+    participant L as observability.log
+
+    U->>A: POST /v1/ask/stream, Bearer access token
+    A->>C: verify signature, issuer, expiry, token_use, client_id (keys cached)
+    alt bad or missing token
+        A-->>U: 401
+    end
+    A->>Us: start_request: advisory lock, rate limit, daily limit, spend caps
+    Us->>DB: count today's requests and spend, INSERT requests row (reserves worst case)
+    alt over a limit
+        A-->>U: 429 Retry-After
+    end
+    A->>Gd: check(question): rules, then classifier
+    alt flagged
+        A-->>U: event result: refused, no model call
+    else
+        A->>K: ask(question, request_id, progress)
+        K->>M: agent loop (see vrag ask)
+        K-->>A: progress lines
+        A-->>U: event progress ...
+        K-->>A: Outcome (verified answer or refusal)
+        A-->>U: event result
+    end
+    A->>Us: finish_request: real cost replaces the reservation
+    A->>L: one JSON line with EMF metrics (CloudWatch)
+```
+
+### `vrag scan-injection` (M6)
+
+```mermaid
+sequenceDiagram
+    actor Dev
+    participant CLI as cli._scan_injection
+    participant S as ingest.injection_scan
+    participant C as OnnxInjectionClassifier
+    participant DB as Postgres
+
+    Dev->>CLI: vrag scan-injection [--rescan] (also runs after ingest-text)
+    loop batches of 64 unscanned chunks
+        S->>DB: SELECT chunk_id, text WHERE injection_score IS NULL
+        S->>C: scores(texts)
+        S->>DB: UPDATE injection_score, injection_flagged (score >= 0.9), injection_model
+    end
+    Note over DB: flagged chunks drop out of v_chunks: search, agent and verifier never see them
+    CLI-->>Dev: scanned and flagged counts, flagged chunk refs
+```
+
+### Deploy (M6, docs/runbook.md)
+
+```mermaid
+flowchart LR
+    A["terraform apply<br/>(no image_tag)"] --> B["ECR, Cognito, SSM,<br/>alarms, budget"]
+    B --> C["aws ssm put-parameter<br/>DATABASE_URL, ANTHROPIC_API_KEY"]
+    C --> D["docker build + push<br/>immutable tag"]
+    D --> E["terraform apply<br/>-var image_tag=TAG"]
+    E --> F["Lambda + Function URL"]
+    F --> G["GitHub Pages workflow<br/>builds web/ with the API URL"]
 ```
 
 ### `vrag migrate`
@@ -1188,7 +1430,7 @@ sequenceDiagram
 
 ## 4. Database schema
 
-From [0001_initial_schema.sql](../src/verified_rag/store/migrations/0001_initial_schema.sql), [0002_facts_path.sql](../src/verified_rag/store/migrations/0002_facts_path.sql) and [0003_text_path.sql](../src/verified_rag/store/migrations/0003_text_path.sql). Key columns only; the SQL files are the source of truth.
+From [0001_initial_schema.sql](../src/verified_rag/store/migrations/0001_initial_schema.sql), [0002_facts_path.sql](../src/verified_rag/store/migrations/0002_facts_path.sql), [0003_text_path.sql](../src/verified_rag/store/migrations/0003_text_path.sql), [0004_api.sql](../src/verified_rag/store/migrations/0004_api.sql), [0005_injection_scores.sql](../src/verified_rag/store/migrations/0005_injection_scores.sql) and [0006_reader_membership.sql](../src/verified_rag/store/migrations/0006_reader_membership.sql) (grants `vrag_reader` to the migrating user, so `SET ROLE` works on a non-superuser host such as Neon). Key columns only; the SQL files are the source of truth.
 
 ```mermaid
 erDiagram
@@ -1255,7 +1497,9 @@ erDiagram
         vector embedding "384 dims"
         text embedding_model
         tsvector tsv "generated"
-        boolean injection_flagged
+        boolean injection_flagged "hidden from v_chunks (M6)"
+        real injection_score "NULL = not scanned"
+        text injection_model
     }
     document_texts {
         bigint document_id PK, FK
@@ -1268,9 +1512,16 @@ erDiagram
     }
     requests {
         uuid request_id PK
-        text user_id
-        text status
+        text user_id "Cognito sub"
+        text endpoint "ask, facts, search, source"
+        text question
+        text status "running, answered, refused, error"
+        numeric reserved_usd "worst case, until finished"
         numeric cost_usd
+        numeric confidence
+        int model_calls
+        int latency_ms
+        timestamptz finished_at
     }
     calculations {
         bigint calc_id PK
@@ -1287,7 +1538,7 @@ erDiagram
     }
 ```
 
-**Read-only access.** Role `vrag_reader` (no login) can only `SELECT` from the views `v_entities`, `v_concepts`, `v_concept_aliases`, `v_facts`, `v_calculations`, and `v_chunks`. `v_facts` joins entity, concept, and document names and hides documents not yet `indexed`. `v_chunks` joins entity and document metadata plus the document's fiscal year, and shows only chunks whose `document_texts.status` is `indexed`. Query templates switch to this role with `SET LOCAL ROLE` inside a read-only transaction. In a hosted database, the app's login role must be granted membership: `GRANT vrag_reader TO <app_role>`.
+**Read-only access.** Role `vrag_reader` (no login) can only `SELECT` from the views `v_entities`, `v_concepts`, `v_concept_aliases`, `v_facts`, `v_calculations`, and `v_chunks`. `v_facts` joins entity, concept, and document names and hides documents not yet `indexed`. `v_chunks` joins entity and document metadata plus the document's fiscal year, and shows only chunks whose `document_texts.status` is `indexed` and that the injection classifier hasn't flagged (M6). The API writes `requests` with the app's own role, never as `vrag_reader`. Query templates switch to this role with `SET LOCAL ROLE` inside a read-only transaction. In a hosted database, the app's login role must be granted membership: `GRANT vrag_reader TO <app_role>`.
 
 ## Keeping this file current
 

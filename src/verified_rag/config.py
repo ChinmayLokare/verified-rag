@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     )
     llm_num_ctx: int = Field(default=4096, ge=2048, description="Ollama context window")
     llm_max_tokens: int = Field(default=2048, ge=256)
+    # Anthropic only (production, ADR-14). None leaves the provider default. Check the provider's
+    # current docs before changing: Haiku 5.5 accepts thinking "disabled" only at effort <= high.
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    llm_thinking: Literal["adaptive", "disabled"] | None = None
+    llm_prompt_cache: bool = True
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    llm_request_timeout_s: float = Field(default=60.0, gt=0)
     # Prices for the cost cap, USD per million tokens. Zero for local models.
     llm_input_usd_per_mtok: float = 0.0
     llm_output_usd_per_mtok: float = 0.0
@@ -71,6 +78,33 @@ class Settings(BaseSettings):
     agent_min_confidence: float = Field(default=0.95, ge=0.0, le=1.01)
     # Answers with textual claims: not calibrated yet (too few answered "why" questions), so 0.
     agent_min_confidence_textual: float = Field(default=0.0, ge=0.0, le=1.01)
+
+    # --- API (M6, docs/adr/0014) ---------------------------------------------------------------
+    # "cognito" verifies Cognito access tokens; "dev" lets every local request in as one user and
+    # refuses to start in AWS Lambda. Secure by default: set API_AUTH_MODE=dev in a local .env.
+    api_auth_mode: Literal["cognito", "dev"] = "cognito"
+    cognito_region: str = ""
+    cognito_user_pool_id: str = ""
+    cognito_client_id: str = ""
+    api_cors_origins: list[str] = Field(default_factory=list[str])
+    api_max_question_chars: int = Field(default=500, ge=20, le=2000)
+    # Limits. The global daily cap is the hard stop on model spend (ADR-7: under $10 a month).
+    api_requests_per_minute: int = Field(default=10, ge=1)
+    api_asks_per_day: int = Field(default=30, ge=1)
+    api_user_daily_usd: float = Field(default=0.10, ge=0)
+    api_daily_usd: float = Field(default=0.25, ge=0)
+    # Lambda: comma-separated ENV_NAME=/ssm/parameter/name pairs read into the environment at
+    # startup (SecureString, decrypted). Empty locally.
+    ssm_parameters: str = ""
+    # Where the MCP server and `vrag login` find the API (VRAG_API_URL wins if set).
+    api_url: str = Field(default="http://127.0.0.1:8000", validation_alias="VRAG_API_URL")
+
+    # --- input guard (M6): prompt-injection classifier on questions and passages -------------
+    injection_classifier: bool = True
+    injection_model: str = "protectai/deberta-v3-base-prompt-injection-v2"  # Apache-2.0, ONNX
+    # Hugging Face commit, pinned so the weights can't change under us (supply chain, LLM03).
+    injection_model_revision: str | None = "90c9989b1a342275dd0d1a95aad283c04e075671"
+    injection_threshold: float = Field(default=0.9, gt=0, le=1)
 
 
 @lru_cache

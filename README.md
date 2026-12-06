@@ -86,16 +86,17 @@ Both systems answer about as often; VerifiedRAG is right when it answers. Its on
 ## Engineering practices
 
 - **Safety by design:** bound SQL parameters only, least-privilege database role, retrieved text labeled as untrusted content (a prompt-injection boundary), no secrets in the repo.
-- **Testing:** 267 tests, including integration tests against a real Postgres. Agent tests run on a scripted fake model, so the suite is deterministic and makes no paid API calls.
+- **Testing:** 286 tests, including integration tests against a real Postgres. Agent tests run on a scripted fake model, so the suite is deterministic and makes no paid API calls.
 - **Evals in CI, for free:** a record-and-replay harness stores every model reply and tool result from a local run; CI replays them through the real agent and verifier code (about 9 s, no model, no cost) and fails if answers get worse. A test proves the gate catches a deliberately broken verifier.
 - **Red-team suite in CI:** a scripted *compromised* model tries prompt injection, SQL and code in tool arguments, and figures from memory; every case is blocked by a code defense (OWASP LLM01/05/06/09).
 - **CI:** Ruff lint and format checks, strict Pyright, and pytest against a Postgres service on every push to `main` and every pull request.
 - **Docs:** a [design doc](docs/design.md), [architecture decision records](docs/adr/), and a [code map](docs/code-map.md) whose diagrams are kept in sync with the code.
+- **Production hardening:** Cognito access tokens verified in the app (signature, issuer, expiry, token type, client); per-user rate limits and daily spend caps enforced in Postgres *before* any model call; questions and ingested passages screened by a local prompt-injection classifier; one structured log line per request with CloudWatch metrics and alarms; infrastructure in Terraform, secrets in SSM ([ADR-14](docs/adr/0014-production-on-lambda.md), [runbook](docs/runbook.md)).
 - **Pluggable domains:** all finance knowledge (concepts, units, connector, prompt) lives in [packs/finance/](packs/finance/), not in the core code.
 
 ## Tech stack
 
-Python 3.12 · LangGraph · LangChain · Ollama (local) / Claude (optional) · fastembed (ONNX embeddings + reranker) · PostgreSQL 17 + pgvector · Pydantic · psycopg 3 · Docker Compose · pytest · Ruff · Pyright · GitHub Actions · uv
+Python 3.12 · LangGraph · LangChain · Ollama (local) / Claude Haiku (production) · fastembed (ONNX embeddings + reranker) · ONNX Runtime (DeBERTa prompt-injection classifier) · PostgreSQL 17 + pgvector · FastAPI (SSE) · Pydantic · psycopg 3 · MCP Python SDK · React + Vite + TypeScript · AWS Lambda (container) · Cognito · SSM Parameter Store · CloudWatch · Terraform · Docker · pytest · Ruff · Pyright · GitHub Actions · uv
 
 ## Roadmap
 
@@ -107,7 +108,7 @@ Python 3.12 · LangGraph · LangChain · Ollama (local) / Claude (optional) · f
 | ✅ | **M3** Text path | 10-K text → sections → chunks; hybrid search + reranker; text claims checked against their passages |
 | ✅ | **M4** Evals | FinanceBench, golden set, naive baseline, replay CI gate, red team |
 | ✅ | **M5** Calibration | Confidence score, threshold chosen on held-out data, pack metric rules |
-| 🚧 | **M6** Production | AWS (Terraform), auth, MCP server, web UI |
+| ✅ | **M6** Production | FastAPI + SSE, Cognito auth, spend caps, injection classifier, MCP server, React UI, Lambda via Terraform (built and tested locally; deploy pending) |
 
 ## Quickstart
 
@@ -135,6 +136,17 @@ uv run python -m evals.harness.retrieval             # retrieval eval (no model 
 uv run python -m evals.harness.calibrate             # choose the confidence threshold (replayed, free)
 ```
 
+Run the API, the web app and the MCP server locally (dev auth lets every request in as one user; it refuses to start on Lambda):
+
+```sh
+API_AUTH_MODE=dev API_CORS_ORIGINS='["http://localhost:5173"]' \
+  uv run uvicorn --factory verified_rag.api.app:create_app --port 8000
+cd web && npm install && npm run dev                 # http://localhost:5173 (copy web/.env.example to web/.env.local)
+VRAG_API_URL=http://localhost:8000 VRAG_API_TOKEN=dev uv run vrag-mcp   # MCP over stdio: ask, get_fact, search_documents, get_source
+```
+
+Deployment (Lambda, Cognito, Neon) is step by step in the [runbook](docs/runbook.md).
+
 ## Project layout
 
 ```text
@@ -146,7 +158,12 @@ src/verified_rag/
   ingest/    normalization, fiscal-period logic, text ingestion
   text/      HTML parsing, sectioning, chunking, embeddings, hybrid search
   packs/     domain-pack interface and loader
+  api/       FastAPI app, Cognito auth, input guard, SSM loader
+  mcp/       MCP server (stdio) and its HTTP client of the API
+  observability/  structured request logs (CloudWatch EMF)
 packs/finance/   SEC connector, concepts, units, 10-K sections, prompt
 evals/           question sets, runner, record/replay, grading, naive baseline
-docs/            design, ADRs, code map
+web/             React + Vite UI (answers, citations, live progress)
+infra/           Terraform: Lambda, ECR, Cognito, SSM, alarms, budget
+docs/            design, ADRs, code map, runbook
 ```

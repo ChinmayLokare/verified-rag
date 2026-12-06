@@ -5,19 +5,34 @@ description = "Agentic RAG where every number and claim is traced to its source,
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.115,<1",
     "fastembed==0.9.1",
     "httpx>=0.28,<1",
+    "huggingface-hub>=0.26,<2",
+    "langchain-anthropic==1.7.13",
     "langchain-core==1.8.4",
     "langchain-ollama==1.2.0",
     "langgraph==1.2.24",
+    "mcp>=1.20,<2",
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.20,<2",
     "psycopg[binary]>=3.2,<4",
     "pydantic>=2.9,<3",
     "pydantic-settings>=2.6,<3",
+    "pyjwt[crypto]>=2.9,<3",
     "pyyaml>=6.0,<7",
+    "sse-starlette>=2.1,<4",
+    "tokenizers>=0.20,<1",
+    "uvicorn>=0.32,<1",
 ]
+
+[project.optional-dependencies]
+# Only the Lambda image installs this (secrets from SSM Parameter Store at startup).
+aws = ["boto3>=1.35,<2"]
 
 [project.scripts]
 vrag = "verified_rag.cli:main"
+vrag-mcp = "verified_rag.mcp.server:main"
 
 [dependency-groups]
 dev = [
@@ -43,7 +58,7 @@ src = ["src", "tests", "packs", "evals"]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S", "PT"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S105", "S106"]  # fake tokens in fixtures aren't secrets
 
 [tool.pyright]
 include = ["src", "tests", "packs", "evals"]

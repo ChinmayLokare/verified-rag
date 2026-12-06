@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+frontend_origin = "https://<github-user>.github.io"
+alert_email     = "you@example.com"
+# image_tag     = "2026-12-03-abc1234"   # after pushing the first image

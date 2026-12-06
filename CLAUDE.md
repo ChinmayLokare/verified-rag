@@ -33,7 +33,7 @@ Agentic RAG over documents that mix prose and structured data. Every number and 
 
 ## Current status
 
-M0 (skeleton), M1 (facts path), M2 (agent and verifier), M3 (text path, ADR-11), M4 (evals, ADR-12), and M5 (calibration, ADR-13) are done. Everything runs on free local models (Ollama `qwen2.5:3b`, ADR-10; fastembed `bge-small` and a MiniLM reranker on CPU). LangSmith tracing is not wired yet (needs a free key). Next is M6 (production). Confidence thresholds: numeric answers 0.95 (calibrated), textual answers 0 (not calibrated yet; needs a "why" set with a trusted grader).
+M0 (skeleton), M1 (facts path), M2 (agent and verifier), M3 (text path, ADR-11), M4 (evals, ADR-12), and M5 (calibration, ADR-13) are done. M6 (production, ADR-14) is built and tested locally; deployment (Neon, `terraform apply`, Anthropic key in SSM) and a paid Haiku eval and recalibration are pending the user's approval. Development runs on free local models (Ollama `qwen2.5:3b`, ADR-10; fastembed `bge-small` and a MiniLM reranker on CPU); production is set up for Claude Haiku 5.5. LangSmith tracing is not wired yet (needs a free key). Confidence thresholds: numeric answers 0.95 (calibrated), textual answers 0 (not calibrated yet; needs a "why" set with a trusted grader).
 
 ```sh
 docker compose up -d          # Postgres 17 + pgvector on localhost:5433 (5432 is often taken by a native install)
@@ -53,6 +53,11 @@ uv run vrag ingest-text [NKE ...] [--offline] [--dry-run]   # 10-K text -> chunk
 uv run vrag search NKE "why revenue changed" --year 2024 [--section "md&a"] [--mode hybrid|keyword|vector]
 uv run vrag source chunk_123                                 # a passage and its filing
 uv run vrag ask "What was Apple's revenue in fiscal 2024?"   # agent + verifier; needs Ollama
+uv run vrag scan-injection [--rescan] [--limit N]            # score passages with the injection classifier (M6)
+API_AUTH_MODE=dev uv run uvicorn --factory verified_rag.api.app:create_app --port 8000   # the API locally
+cd web && npm run dev                                        # the web UI on :5173 (VITE_API_URL in web/.env.local)
+uv run vrag login --username USER ; uv run vrag-mcp          # Cognito sign-in, then the MCP server (stdio) against VRAG_API_URL
+terraform -chdir=infra plan                                  # read-only; `apply` only with the user's approval (docs/runbook.md)
 uv run python -m evals.harness.eval --set golden|smoke|text|financebench [--mode live|record|replay] [--system naive] [--scope ours|all-10k] [--paid]
 uv run python -m evals.harness.financebench         # ingest the older 10-K text FinanceBench needs
 uv run python -m evals.harness.retrieval [--embedders A,B]   # M3 retrieval eval, no model calls
@@ -76,3 +81,6 @@ uv run python -m evals.harness.run ; uv run python -m evals.harness.text_run   #
 - Confidence (M5, ADR-13): `verify/confidence.py` scores verified answers; `agent_min_confidence` (0.95) and `agent_min_confidence_textual` (0) come from `evals/calibration.json`. Re-run `evals.harness.calibrate` after recording `calib` whenever the model, prompts or retrieval change, and copy the threshold into config. Metric rules live in `packs/finance/metrics.yaml`.
 - Migrations are forward-only numbered SQL files in `src/verified_rag/store/migrations/`. Never edit an applied one; add a new file (ADR-8, `docs/adr/0008-plain-sql-migrations.md`).
 - New ADRs go in `docs/adr/`, continuing from ADR-7 in the design doc.
+- Production (M6, ADR-14): routes in `api/app.py` stay thin (authenticate → limits → run → log); logic lives in `api/service.py` and `store/usage.py`. Every `ask` reserves its worst-case cost in Postgres before any model call; never add a model-calling path that skips `start_request`. Auth defaults to `cognito` (fails closed); `dev` refuses to start on Lambda. The MCP server is a client of the HTTP API, never of the database. Production secrets come from SSM via `SSM_PARAMETERS`; `infra/terraform.tfvars` and Terraform state are gitignored. On Claude, send no sampling parameters.
+- Injection classifier (M6): passages are scored into `chunks.injection_score`; flagged ones are hidden from `v_chunks`. Never unflag a passage without the user's review. Run `vrag scan-injection --rescan` after changing the classifier model or threshold.
+- `uv run` fails with "vrag.exe ... used by another process" while a `vrag` command is running; use `uv run --no-sync` for checks in the meantime.
