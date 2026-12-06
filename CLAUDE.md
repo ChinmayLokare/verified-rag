@@ -37,7 +37,7 @@ M0 (skeleton), M1 (facts path), M2 (agent and verifier), M3 (text path, ADR-11),
 
 ```sh
 docker compose up -d          # Postgres 17 + pgvector on localhost:5433 (5432 is often taken by a native install)
-uv sync                       # install dependencies (uv.lock is committed; CI uses --locked)
+uv sync --all-extras          # install dependencies incl. the Lambda-only `aws` extra (uv.lock is committed; CI uses --locked)
 uv run vrag migrate           # apply migrations; `--status` to list them
 uv run ruff check . && uv run ruff format --check . && uv run pyright
 uv run pytest                 # integration tests skip if Postgres is unreachable

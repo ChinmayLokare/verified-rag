@@ -117,7 +117,7 @@ Requires Python 3.12, [uv](https://docs.astral.sh/uv/), Docker, and [Ollama](htt
 ```sh
 cp .env.example .env          # set VRAG_FINANCE_SEC_USER_AGENT (SEC requires a contact)
 docker compose up -d          # Postgres 17 + pgvector on localhost:5433
-uv sync
+uv sync --all-extras
 uv run vrag migrate
 uv run pytest
 
