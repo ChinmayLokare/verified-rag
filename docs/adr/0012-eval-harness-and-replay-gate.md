@@ -47,7 +47,9 @@ From runs on 2026-11-30/12-01, `qwen2.5:3b` everywhere (answer model, judge, gra
 | smoke (16, 4) | 13 / 0 / 13, refusals 4/4 | 2 / 6 / 8, refusals 3/4 |
 | FinanceBench, ours (39) | 4 / 1 / 5 | 1 / 12 / 13 |
 | text (8, 2) | 1 / 0 / 1, refusals 2/2 | not run (no reference answers) |
-| **All answered** | **1 wrong of 29 (3.4%)** | **21 wrong of 31 (68%)** |
+| **All answered, golden + smoke + FinanceBench** | **1 wrong of 28 (3.6%)** | **21 wrong of 31 (68%)** |
+
+The total row compares like for like: it leaves out the text set, which the naive baseline wasn't run on. (An earlier version of this ADR included it and reported 1 wrong of 29, 3.4%.)
 
 The CI gate replays golden, smoke and text in about 9 s; two consecutive runs gave identical results.
 

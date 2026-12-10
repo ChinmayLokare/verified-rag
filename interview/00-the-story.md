@@ -32,7 +32,7 @@ flowchart LR
 | M1 | "Nike, revenue, fiscal 2024?" typed as a **command** | `f_69552` = 51,362,000,000 USD |
 | M2 | "What was Nike's revenue in fiscal 2024?" in **plain English** | "$51.36 billion" ✅ verified |
 | M3 | "**Why** did Nike's revenue change in fiscal 2024?" | passage `chunk_9248` from Nike's MD&A, every claim checked |
-| M4 | All of the above as **eval questions**, compared with naive RAG | VerifiedRAG 3.4% wrong vs. naive RAG 68% |
+| M4 | All of the above as **eval questions**, compared with naive RAG | VerifiedRAG 3.6% wrong vs. naive RAG 68% |
 | M5 | The same answer, now with a **confidence score** | "$51.36 billion", confidence 1.00 |
 | M6 | The same question from a **web page**, signed in, streamed live | "$51.36 billion"; click `f_69552` to see the filing |
 
@@ -269,7 +269,7 @@ flowchart LR
 
 | | VerifiedRAG | Naive RAG |
 |---|---|---|
-| Wrong answers, of all answered | **3.4%** (1 of 29) | **68%** (21 of 31) |
+| Wrong answers, of all answered | **3.6%** (1 of 28) | **68%** (21 of 31) |
 
 Our running example became golden-set questions. "Nike's revenue in fiscal 2024" (expected value built from `f_69552`) is answered correctly. "Why did Nike's revenue **double**?" (a false premise) is refused.
 
@@ -371,7 +371,7 @@ These four ideas show up in every milestone. In an interview, they're your "what
 - M1: "1,656 mismatches" led to the J&J fix, then 0.
 - M2: "19% coverage" led to the tool redesign, then 75%.
 - M3: "1 wrong answer" led to the grounding check, then 0. "Which embedding model?" got a 3-model comparison instead of a guess.
-- M4: a public benchmark found four kinds of verified-but-wrong answers, and each became a code check. A baseline turned "safer" into "3.4% vs 68% wrong".
+- M4: a public benchmark found four kinds of verified-but-wrong answers, and each became a code check. A baseline turned "safer" into "3.6% vs 68% wrong".
 - M5: the threshold flipped between runs, which showed the evidence was thin, so the method became 2-fold and stricter instead of hiding the flip.
 - And the honesty rule: **no metric goes in the README unless an eval produced it.**
 
@@ -388,14 +388,14 @@ A stronger model would have **hidden** those weak spots. Now they're fixed for e
 ## 🎤 Telling it in an interview
 
 ### The 30-second version
-> "I built VerifiedRAG, which answers questions about SEC filings and never states a number or reason it can't prove. Numbers come from structured XBRL data through fixed SQL, and math goes through a calculator that takes IDs, not values. For 'why' questions it searches the filing text with hybrid search and a reranker. Every claim is checked by code: numbers at their written precision, and sentences against their passages. On the same free 3B model, 3.4% of its answers were wrong versus 68% for plain RAG, it refused every trick question, and a replay-based CI gate checks that on every push for free."
+> "I built VerifiedRAG, which answers questions about SEC filings and never states a number or reason it can't prove. Numbers come from structured XBRL data through fixed SQL, and math goes through a calculator that takes IDs, not values. For 'why' questions it searches the filing text with hybrid search and a reranker. Every claim is checked by code: numbers at their written precision, and sentences against their passages. On the same free 3B model, 3.6% of its answers were wrong versus 68% for plain RAG, it refused every trick question, and a replay-based CI gate checks that on every push for free."
 
 ### The 2-minute version: tell it as the chapters
 1. **Problem:** AI states numbers confidently and wrongly (Prologue).
 2. **Foundation:** real numbers from SEC XBRL, fiscal years computed from dates, and a J&J bug found by measuring (M1).
 3. **Agent:** the AI chooses, code verifies. A small model forced a tool redesign: 19% → 75% coverage, 0 wrong (M2).
 4. **Text:** hybrid search at 99% top-4, three-layer checking, and the "1%" and Antarctica stories (M3).
-5. **Proof:** a naive baseline and FinanceBench (3.4% vs 68% wrong), the bugs the benchmark found, and a free CI gate that's proven to fail when it should (M4).
+5. **Proof:** a naive baseline and FinanceBench (3.6% vs 68% wrong), the bugs the benchmark found, and a free CI gate that's proven to fail when it should (M4).
 6. **Calibration:** a confidence score with a threshold chosen 2-fold on held-out data, and metric rules so a real number can't be the wrong metric (M5).
 7. **Next:** production (Epilogue).
 

@@ -49,7 +49,7 @@ The `growth` question is refused by the 3B model, a known weakness: multi-step m
 
 |                                              | **VerifiedRAG**    | Naive RAG                |
 | -------------------------------------------- | ------------------------ | ------------------------ |
-| Answered questions that were **wrong** | **1 of 29 (3.4%)** | **21 of 31 (68%)** |
+| Answered questions that were **wrong** | **1 of 28 (3.6%)** | **21 of 31 (68%)** |
 | Trick questions correctly refused            | **9 of 9**         | 5 of 9                   |
 
 Both answer about as often, but VerifiedRAG is **right** when it answers. That's the whole project, now **measured** instead of claimed.
@@ -63,7 +63,7 @@ flowchart LR
     G --> T[comparison table]
 ```
 
-✅ **Check yourself:** why compare against a naive pipeline at all? *(To measure what the extra machinery buys. "It's safer" is a claim; "3.4% vs 68% wrong" is evidence.)*
+✅ **Check yourself:** why compare against a naive pipeline at all? *(To measure what the extra machinery buys. "It's safer" is a claim; "3.6% vs 68% wrong" is evidence.)*
 
 ---
 
@@ -207,7 +207,7 @@ There's no guard, no routing and no verifier.
 
 One honest detail: the baseline searches all ~24,000 chunks at once, so it got a longer database timeout (20 s) than the agent, which only searches one company.
 
-✅ **Check yourself:** both systems answer roughly the same share of questions. So what's the difference? *(How often the answers are right: 3.4% wrong vs 68% wrong.)*
+✅ **Check yourself:** both systems answer roughly the same share of questions. So what's the difference? *(How often the answers are right: 3.6% wrong vs 68% wrong.)*
 
 ---
 
@@ -324,7 +324,7 @@ I tested the gate itself. I recorded a run where the verifier refused a wrong nu
 FinanceBench found four ways a verified answer could still be wrong: prose that claims more than its checked claims, a dollar figure presented as a percentage, a calculation that ignores its inputs, and a true quote that dodges the question. I fixed each in code, and replaying every recorded answer confirmed the fixes blocked the bad ones without blocking good ones. One class is still open: a real number with the wrong meaning (income growth called "margin change"). That needs domain metric definitions.
 
 **Q: How much better is it than plain RAG?**
-Same model, same questions: 3.4% of VerifiedRAG's answers were wrong versus 68% for naive RAG. Both answered about the same share of questions; the difference is accuracy when answering. The sets are small (90 questions), so I report counts, not just percentages.
+Same model, same questions: 3.6% of VerifiedRAG's answers were wrong versus 68% for naive RAG. Both answered about the same share of questions; the difference is accuracy when answering. The sets are small (90 questions), so I report counts, not just percentages.
 
 **Q: How do you test prompt-injection defenses?**
 I script a compromised model that obeys an injected instruction in a test 10-K, puts SQL and Python into tool arguments, and states numbers from memory. Each test asserts the code defense that holds: the verifier, bound parameters, the read-only role, the calculator whitelist and the guard. They run on every push.

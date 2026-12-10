@@ -45,7 +45,7 @@ flowchart LR
 
 ## 60-second project pitch 🎤
 
-> VerifiedRAG answers questions over SEC filings where **every number is traced to its source and checked by code**. Numbers come from structured XBRL data by exact lookup, not from the model's memory. The model only *chooses* tools; a calculator does math by reference, and a deterministic verifier checks every number in the answer at its written precision before anything is returned. If verification fails, it refuses and shows the evidence it found. I measure it with an eval harness. For "why" questions it searches filing text with hybrid search and a reranker (99% hit@4), and code checks every claim against its passage. I measured it against a naive RAG baseline on the same free 3B model: 3.4% of its answers were wrong versus 68%, and a record-and-replay CI gate checks that on every push without calling a model.
+> VerifiedRAG answers questions over SEC filings where **every number is traced to its source and checked by code**. Numbers come from structured XBRL data by exact lookup, not from the model's memory. The model only *chooses* tools; a calculator does math by reference, and a deterministic verifier checks every number in the answer at its written precision before anything is returned. If verification fails, it refuses and shows the evidence it found. I measure it with an eval harness. For "why" questions it searches filing text with hybrid search and a reranker (99% hit@4), and code checks every claim against its passage. I measured it against a naive RAG baseline on the same free 3B model: 3.6% of its answers were wrong versus 68%, and a record-and-replay CI gate checks that on every push without calling a model.
 
 ---
 

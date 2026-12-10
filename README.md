@@ -75,9 +75,9 @@ All from the eval harness ([evals/](evals/)) on **free local models**: `qwen2.5:
 | Golden (21 hand-written hard cases) | 9 / **0** / 10, trick questions refused 5/5 | 4 / 3 / 10, refused 2/5 |
 | Smoke (20 generated from the data) | 13 / **0** / 13, refusals 4/4 | 2 / 6 / 8, refusals 3/4 |
 | [FinanceBench](https://huggingface.co/datasets/PatronusAI/financebench) (39 10-K questions on our companies) | 4 / **1** / 5 | 1 / 12 / 13 |
-| **Wrong-answer rate, all answered** | **3.4% (1 of 29)** | **68% (21 of 31)** |
+| **Wrong-answer rate, all answered** | **3.6% (1 of 28)** | **68% (21 of 31)** |
 
-Both systems answer about as often; VerifiedRAG is right when it answers. Its one wrong FinanceBench answer reports income growth as a "margin change": a real number with the wrong meaning ([ADR-12](docs/adr/0012-eval-harness-and-replay-gate.md)). FinanceBench also found four other ways a verified answer could be wrong, each now blocked by a code check. Coverage is low on hard questions because the 3B model often can't produce a verifiable answer, and the system refuses instead of guessing. These are small sets; counts are shown alongside rates.
+Both systems answer about as often (28 vs 31 of the same 71 answerable questions); VerifiedRAG is right when it answers. Its one wrong FinanceBench answer reports income growth as a "margin change": a real number with the wrong meaning ([ADR-12](docs/adr/0012-eval-harness-and-replay-gate.md)). FinanceBench also found four other ways a verified answer could be wrong, each now blocked by a code check. Coverage is low on hard questions because the 3B model often can't produce a verifiable answer, and the system refuses instead of guessing. These are small sets; counts are shown alongside rates.
 
 **Calibration** (139 generated questions; threshold chosen 2-fold on held-out halves, [ADR-13](docs/adr/0013-confidence-and-metric-rules.md)): every verified answer gets a confidence score. The threshold **0.95** keeps 65 of 66 verified answers and removes the only wrong one (wrong-answer rate 1.5% → 0%). On other sets it cost a few correct answers (smoke 1, FinanceBench 2). Metric definitions in the finance pack (operating margin = operating income ÷ revenue, …) now block a real number presented as the wrong metric, the one wrong FinanceBench answer from M4.
 
