@@ -286,7 +286,10 @@ flowchart LR
 ### Problem 7: The read-only role would have failed on Neon 🔑
 - **Symptom (caught in review, before deploying):** every agent read runs `SET LOCAL ROLE vrag_reader`. That works locally, where the user is a superuser.
 - **Cause:** Neon's owner isn't a superuser, and since Postgres 16 creating a role doesn't give you the right to `SET ROLE` to it. Every lookup would have failed in production.
-- **Fix:** migration `0006_reader_membership.sql` grants `vrag_reader` to the user that runs the migrations (a no-op for a superuser). The runbook has a one-line check. **Lesson:** local superusers hide permission bugs, so check what the production user is allowed to do.
+- **Fix, first try:** migration `0006_reader_membership.sql` grants `vrag_reader` to the user that runs the migrations, if it isn't already a member.
+- **It wasn't enough.** Running the migrations on the real Neon database, the runbook's check `pg_has_role(current_user, 'vrag_reader', 'SET')` still said `f`. On Postgres 16+, the user that creates a role is already a *member* of it (with the admin option) but with `SET` and `INHERIT` off. So 0006's membership check said yes and skipped the grant.
+- **Fix, second try:** migration `0007_reader_set_option.sql` checks the `SET` privilege itself and grants `WITH SET TRUE`. Tested first inside a rolled-back transaction on Neon: after the grant, `SET LOCAL ROLE vrag_reader` and a query on `v_facts` worked.
+- **Result:** the check prints `true` on Neon; locally (superuser) the migration does nothing. **Lesson:** local superusers hide permission bugs, and a fix for one isn't done until it's checked on the real target.
 
 ---
 
@@ -296,7 +299,7 @@ flowchart LR
 |---|---|
 | API | `api/app.py`, `api/auth.py`, `api/guard.py`, `api/service.py`, `api/aws.py` |
 | Limits and log | `store/usage.py`, migration `0004_api.sql`, `observability/log.py` |
-| Injection classifier | `text/injection.py`, `ingest/injection_scan.py`, migration `0005_injection_scores.sql`, `vrag scan-injection`; migration `0006_reader_membership.sql` (reader role on Neon) |
+| Injection classifier | `text/injection.py`, `ingest/injection_scan.py`, migration `0005_injection_scores.sql`, `vrag scan-injection`; migrations `0006_reader_membership.sql` and `0007_reader_set_option.sql` (reader role on Neon) |
 | MCP | `mcp/server.py`, `mcp/client.py`, `vrag-mcp`, `vrag login` |
 | Web | `web/` (React, Vite, TypeScript), `.github/workflows/pages.yml` |
 | Infrastructure | `Dockerfile`, `infra/*.tf`, `docs/runbook.md`, CI jobs for Terraform and the web build, `audit.yml` |

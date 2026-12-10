@@ -1430,7 +1430,7 @@ sequenceDiagram
 
 ## 4. Database schema
 
-From [0001_initial_schema.sql](../src/verified_rag/store/migrations/0001_initial_schema.sql), [0002_facts_path.sql](../src/verified_rag/store/migrations/0002_facts_path.sql), [0003_text_path.sql](../src/verified_rag/store/migrations/0003_text_path.sql), [0004_api.sql](../src/verified_rag/store/migrations/0004_api.sql), [0005_injection_scores.sql](../src/verified_rag/store/migrations/0005_injection_scores.sql) and [0006_reader_membership.sql](../src/verified_rag/store/migrations/0006_reader_membership.sql) (grants `vrag_reader` to the migrating user, so `SET ROLE` works on a non-superuser host such as Neon). Key columns only; the SQL files are the source of truth.
+From [0001_initial_schema.sql](../src/verified_rag/store/migrations/0001_initial_schema.sql), [0002_facts_path.sql](../src/verified_rag/store/migrations/0002_facts_path.sql), [0003_text_path.sql](../src/verified_rag/store/migrations/0003_text_path.sql), [0004_api.sql](../src/verified_rag/store/migrations/0004_api.sql), [0005_injection_scores.sql](../src/verified_rag/store/migrations/0005_injection_scores.sql) [0006_reader_membership.sql](../src/verified_rag/store/migrations/0006_reader_membership.sql) and [0007_reader_set_option.sql](../src/verified_rag/store/migrations/0007_reader_set_option.sql) (grant `vrag_reader` to the migrating user `WITH SET TRUE`, so `SET ROLE` works on a non-superuser host such as Neon; 0006 checked membership only and was not enough). Key columns only; the SQL files are the source of truth.
 
 ```mermaid
 erDiagram

@@ -28,7 +28,7 @@ Each step ends with a check.
   ```sh
   DATABASE_URL='postgresql://...' python -m uv run vrag migrate
   ```
-- Migration 0006 grants the read-only role `vrag_reader` to the user that ran the migrations. The API must connect as that same user: Neon's owner isn't a superuser, so it can only run `SET ROLE vrag_reader` because of that grant. Check: `psql "$NEON_URL" -tAc "select pg_has_role(current_user, 'vrag_reader', 'SET')"` prints `t`.
+- Migrations 0006 and 0007 grant the read-only role `vrag_reader` (with the `SET` option) to the user that ran the migrations. The API must connect as that same user: Neon's owner isn't a superuser, so it can only run `SET ROLE vrag_reader` because of that grant. Check: `psql "$NEON_URL" -tAc "select pg_has_role(current_user, 'vrag_reader', 'SET')"` prints `t`.
 - Copy the data from the local database instead of re-ingesting it, which would mean re-embedding 24k passages:
   ```sh
   docker compose exec -T postgres pg_dump -U vrag -d vrag --data-only --exclude-table=requests --exclude-table=schema_migrations > data/dump.sql
