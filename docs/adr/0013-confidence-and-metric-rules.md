@@ -57,6 +57,13 @@ The verifier stays a hard gate. Confidence only ranks answers that already passe
 - **Gated sets after M5, all with 0 wrong:** golden 9 answered, smoke 10, text 2, FinanceBench 1 (down from 4, because of those confidence refusals and model variation).
 - The CI gate now also replays `calib`.
 
+### Recalibrated on Claude Haiku 5.5 (2026-12-17, the production model)
+
+- **Run:** `calib` recorded on Haiku with no threshold, then `evals.harness.calibrate`; about $0.20. Saved as `evals/calibration.haiku.json` and `evals/replay/calib.haiku.json`, so the qwen files that local dev and CI use stay unchanged.
+- **Result:** 113 verified answers of 122 answerable (92.6% coverage, vs 54% on qwen), 112 correct. The one graded wrong is the false-premise question "Why did Nike's revenue triple in fiscal 2025?": Haiku corrected the premise with verified facts instead of refusing (confidence 0.45). Wrong-answer rate at threshold 0: 0.9%, under the 2% target on both folds, so the chosen threshold is **0.0**.
+- **What 0.95 would have cost on Haiku:** 92 answers instead of 113; 20 correct answers dropped (Haiku's correct answers often score 0.7 to 0.95).
+- **Production runs at 0.0** (`agent_min_confidence` in `infra/variables.tf`, passed to the Lambda); local development on qwen keeps 0.95 from config. The four eval sets (golden, smoke, text, FinanceBench) were run on Haiku at 0.95: 37 correct, 0 wrong, 37 answered.
+
 ## Consequences
 
 - Correctness rises and coverage falls, as intended. The size of the effect is measured, not assumed.

@@ -1,0 +1,36 @@
+{
+  "set": "financebench",
+  "system": "verifiedrag",
+  "mode": "live",
+  "model": "anthropic:claude-haiku-5-5",
+  "grader": "anthropic:claude-haiku-5-5",
+  "questions": 39,
+  "stale": 0,
+  "answerable": 39,
+  "answered": 8,
+  "correct": 8,
+  "partial": 0,
+  "wrong": 0,
+  "wrong_section": 0,
+  "coverage": 0.2051,
+  "wrong_answer_rate": 0.0,
+  "correct_refusals": "0/0",
+  "grades": {
+    "correct": 8,
+    "refused": 31
+  },
+  "by_kind": {
+    "figure": {
+      "refused": 13,
+      "correct": 6
+    },
+    "reason": {
+      "refused": 18,
+      "correct": 2
+    }
+  },
+  "latency_p50_s": 6.0,
+  "latency_p95_s": 23.9,
+  "cost_usd": 0.1083,
+  "minutes": 6.2
+}

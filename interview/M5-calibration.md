@@ -178,6 +178,17 @@ Every result is still measured on data the threshold wasn't chosen on, and the d
 - Number answers: **0.95**.
 - Answers with textual claims: **0**, *not calibrated yet*. The calibration set has no "why" questions, and textual answers score at most 0.9. One shared threshold would have refused every "why" answer with no evidence for doing so.
 
+**Later: the same method on Claude Haiku, the deployed model (2026-12-17):**
+
+| Threshold | Answered | Wrong | Coverage |
+|---|---|---|---|
+| **0.0 (chosen for Haiku)** | **113** | 1 (0.9%) | 92.6% |
+| 0.95 (qwen's threshold) | 92 | 0 | 75.4% |
+
+- The one "wrong" answer was the trick question "Why did Nike's revenue *triple* in fiscal 2025?". Haiku corrected the premise with verified figures instead of refusing, and the set expects a refusal.
+- 0.9% is under the 2% target on both folds, so calibration chose **0.0**, and production runs at 0.0. Local qwen keeps 0.95.
+- **The lesson:** a threshold belongs to a model. Moving qwen's 0.95 to Haiku would have thrown away 20 correct answers.
+
 ✅ **Check yourself:** what's the honest one-line summary of M5's threshold? *(On held-out data it removed the only wrong answer and cost one or two correct answers per set. The evidence is thin, one or two errors in 139, so it's re-derived whenever the model or prompts change.)*
 
 ---

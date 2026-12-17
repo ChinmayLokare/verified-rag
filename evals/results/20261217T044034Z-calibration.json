@@ -1,0 +1,327 @@
+{
+  "set": "calib",
+  "model": "anthropic:claude-haiku-5-5",
+  "target_wrong_rate": 0.02,
+  "threshold": 0.0,
+  "stale": 0,
+  "folds": [
+    {
+      "choose_on": "A",
+      "threshold": 0.0,
+      "on_A": {
+        "threshold": 0.0,
+        "answered": 55,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.9016
+      },
+      "held_out_B": {
+        "threshold": 0.0,
+        "answered": 58,
+        "wrong": 1,
+        "wrong_rate": 0.0172,
+        "coverage": 0.9508
+      }
+    },
+    {
+      "choose_on": "B",
+      "threshold": 0.0,
+      "on_B": {
+        "threshold": 0.0,
+        "answered": 58,
+        "wrong": 1,
+        "wrong_rate": 0.0172,
+        "coverage": 0.9508
+      },
+      "held_out_A": {
+        "threshold": 0.0,
+        "answered": 55,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.9016
+      }
+    }
+  ],
+  "all_at_threshold": {
+    "threshold": 0.0,
+    "answered": 113,
+    "wrong": 1,
+    "wrong_rate": 0.0088,
+    "coverage": 0.9262
+  },
+  "all_at_zero": {
+    "threshold": 0.0,
+    "answered": 113,
+    "wrong": 1,
+    "wrong_rate": 0.0088,
+    "coverage": 0.9262
+  },
+  "curve": [
+    {
+      "threshold": 0.0,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.05,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.1,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.15,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.2,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.25,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.3,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.35,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.4,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.45,
+      "answered": 113,
+      "wrong": 1,
+      "wrong_rate": 0.0088,
+      "coverage": 0.9262
+    },
+    {
+      "threshold": 0.5,
+      "answered": 112,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.918
+    },
+    {
+      "threshold": 0.55,
+      "answered": 112,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.918
+    },
+    {
+      "threshold": 0.6,
+      "answered": 112,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.918
+    },
+    {
+      "threshold": 0.65,
+      "answered": 112,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.918
+    },
+    {
+      "threshold": 0.7,
+      "answered": 112,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.918
+    },
+    {
+      "threshold": 0.75,
+      "answered": 110,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.9016
+    },
+    {
+      "threshold": 0.8,
+      "answered": 107,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.877
+    },
+    {
+      "threshold": 0.85,
+      "answered": 106,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.8689
+    },
+    {
+      "threshold": 0.9,
+      "answered": 104,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.8525
+    },
+    {
+      "threshold": 0.95,
+      "answered": 92,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.7541
+    },
+    {
+      "threshold": 1.0,
+      "answered": 54,
+      "wrong": 0,
+      "wrong_rate": 0.0,
+      "coverage": 0.4426
+    }
+  ],
+  "confidences": {
+    "correct": [
+      0.7,
+      0.7,
+      0.75,
+      0.75,
+      0.75,
+      0.8167,
+      0.8643,
+      0.8643,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.9,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      0.95,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "wrong": [
+      0.45
+    ]
+  }
+}

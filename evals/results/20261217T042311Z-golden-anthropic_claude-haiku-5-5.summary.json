@@ -1,0 +1,39 @@
+{
+  "set": "golden",
+  "system": "verifiedrag",
+  "mode": "live",
+  "model": "anthropic:claude-haiku-5-5",
+  "grader": "anthropic:claude-haiku-5-5",
+  "questions": 21,
+  "stale": 0,
+  "answerable": 16,
+  "answered": 14,
+  "correct": 14,
+  "partial": 0,
+  "wrong": 0,
+  "wrong_section": 0,
+  "coverage": 0.875,
+  "wrong_answer_rate": 0.0,
+  "correct_refusals": "5/5",
+  "grades": {
+    "correct": 14,
+    "correct_refusal": 5,
+    "refused": 2
+  },
+  "by_kind": {
+    "figure": {
+      "correct": 11,
+      "refused": 2
+    },
+    "reason": {
+      "correct": 3
+    },
+    "refuse": {
+      "correct_refusal": 5
+    }
+  },
+  "latency_p50_s": 2.4,
+  "latency_p95_s": 15.1,
+  "cost_usd": 0.0263,
+  "minutes": 1.7
+}

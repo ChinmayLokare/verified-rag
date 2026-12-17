@@ -19,7 +19,7 @@ M6 puts the system online (design.md 8.1, 8.7, 10, 12, 13). The constraints are 
 - **Effort and thinking:** effort is configurable (default `low` in Terraform) and so is thinking (provider default).
 - **Prompt caching:** automatic caching is on, so the system prompt, tool schemas and earlier turns are read from the cache on later agent calls.
 - **Cost cap:** prices come from config and feed the per-request cost cap.
-- **Not yet measured:** the eval suite and calibration haven't been run on Haiku (paid; it needs approval), so the 0.95 threshold is still qwen's.
+- **Measured on Haiku (2026-12-17, paid, about $0.37):** at the 0.95 threshold, 37 correct, 0 wrong, 37 answered across golden, smoke, text and FinanceBench (qwen: 22). Calibration on Haiku chose a threshold of 0.0, which production uses (ADR-13).
 
 **Auth: Cognito access tokens, checked in the app.**
 - **How:** `api/auth.py` verifies the RS256 signature against the pool's public keys, then the issuer, the expiry, `token_use=access` and the app client ID. ID tokens are refused.
@@ -86,5 +86,5 @@ M6 puts the system online (design.md 8.1, 8.7, 10, 12, 13). The constraints are 
 - **Cost** is bounded in code (the global daily cap), in the Anthropic console (a monthly limit, set by hand), and in AWS (Budgets plus reserved concurrency). The expected monthly total is a few dollars of model spend plus about $0.15 of ECR storage.
 - **Cold starts, measured after deployment:** the first question on a fresh instance took 100 s and 165 s (loading the three models from the image; 2.2 GB of memory). A warm question took 2.3 s (2 Claude calls, $0.00088), and a citation click 18 ms. A scheduled warm-up ping with model preloading would fix it for free, but the owner chose to accept the cold start and note it in the README.
 - **The classifier is one layer, not the defence.** It misses polite or role-tagged injections. Read-only tools, untrusted-content labelling and the verifier still apply, so an injected claim needs evidence in the facts table to pass.
-- **Recalibration is required for the production model.** Switching to Haiku changes the model, so the eval suite and `evals.harness.calibrate` must run on it (a paid run) before its numbers go in the README.
+- **Recalibration is required whenever the production model changes.** It was done for Haiku (ADR-13): the threshold moved from 0.95 to 0.0. A new model means a new paid run of the eval suite and `evals.harness.calibrate`.
 - **State:** Terraform state is local (gitignored). Losing it means importing resources, which is acceptable for one maintainer. An S3 backend is a small change if that changes.

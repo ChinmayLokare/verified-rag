@@ -111,6 +111,12 @@ variable "api_requests_per_minute" {
   default = 10
 }
 
+variable "agent_min_confidence" {
+  description = "Confidence threshold for numeric answers, calibrated for the production model (evals/calibration.haiku.json, ADR-13). Local dev keeps the qwen value from config."
+  type        = number
+  default     = 0.0
+}
+
 variable "agent_max_cost_usd" {
   description = "Per-request cost cap; also what each question reserves against the daily caps."
   type        = number

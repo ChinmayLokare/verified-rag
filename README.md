@@ -9,7 +9,7 @@
 
 **Live demo:** [chinmaylokare.github.io/verified-rag](https://chinmaylokare.github.io/verified-rag/). Sign-in is invite-only; ask me for an account.
 
-> **The first question after a quiet period is slow (about two minutes).** The API runs on AWS Lambda, which scales to zero to stay inside a $10-a-month budget. A fresh instance has to load three local models (embeddings, reranker, prompt-injection classifier) before it answers. After that, answers take a few seconds while the instance stays warm. The deployed answer model is Claude Haiku; the results below are from the free local model and haven't been re-run on Haiku yet.
+> **The first question after a quiet period is slow (about two minutes).** The API runs on AWS Lambda, which scales to zero to stay inside a $10-a-month budget. A fresh instance has to load three local models (embeddings, reranker, prompt-injection classifier) before it answers. After that, answers take a few seconds while the instance stays warm. The deployed answer model is Claude Haiku; its eval results are in [Results](#results).
 
 A real run on a free local model:
 
@@ -70,7 +70,7 @@ flowchart LR
 
 ## Results
 
-All from the eval harness ([evals/](evals/)) on **free local models**: `qwen2.5:3b` via Ollama for the agent; `bge-small-en-v1.5` embeddings and a MiniLM cross-encoder reranker on CPU. Raw summaries are in [evals/results/](evals/results/).
+All from the eval harness ([evals/](evals/)). Everything except the last part ran on **free local models**: `qwen2.5:3b` via Ollama for the agent; `bge-small-en-v1.5` embeddings and a MiniLM cross-encoder reranker on CPU. Raw summaries are in [evals/results/](evals/results/).
 
 **VerifiedRAG vs. a naive RAG baseline** (same questions, same model, same grading; the baseline embeds the question, takes the top 5 passages and answers from them, with no tools or verifier):
 
@@ -86,6 +86,17 @@ Both systems answer about as often (28 vs 31 of the same 71 answerable questions
 **Calibration** (139 generated questions; threshold chosen 2-fold on held-out halves, [ADR-13](docs/adr/0013-confidence-and-metric-rules.md)): every verified answer gets a confidence score. The threshold **0.95** keeps 65 of 66 verified answers and removes the only wrong one (wrong-answer rate 1.5% → 0%). On other sets it cost a few correct answers (smoke 1, FinanceBench 2). Metric definitions in the finance pack (operating margin = operating income ÷ revenue, …) now block a real number presented as the wrong metric, the one wrong FinanceBench answer from M4.
 
 **Retrieval** (100 template questions over 10 companies; a hit means a top passage is from the right 10-K section): hybrid search plus reranker reaches **0.99 hit@4** (keyword only 0.84, vector only 0.98).
+
+**Claude Haiku 5.5, the deployed model** (a paid run on 2026-12-17; the same question sets, the same verifier, Haiku also grading; about $0.37 in total, roughly $0.001 a question):
+
+| Question set | Haiku: correct / wrong / answered | `qwen2.5:3b` after M5 |
+|---|---|---|
+| Golden (21) | 14 / **0** / 14, trick questions refused 5/5 | 9 / 0 / 9 |
+| Smoke (20) | 10 / **0** / 10, refusals 4/4 | 10 / 0 / 10 |
+| Text, "why" questions (10) | 5 / **0** / 5, refusals 2/2 | 2 / 0 / 2 |
+| FinanceBench (39) | 8 / **0** / 8 | 1 / 0 / 1 |
+
+Haiku answers more of the hard questions, and still none wrong. These four sets ran at the 0.95 threshold chosen for qwen. Calibrating on Haiku itself (the same 139 questions, 2-fold): it verified 113 answers, 112 correct. The one counted wrong is a trick question, "Why did Nike's revenue *triple* in fiscal 2025?"; Haiku didn't refuse but corrected the premise with verified figures (revenue fell from $51.36 billion to $46.31 billion), and the set expects a refusal. Its wrong-answer rate at threshold 0 is 0.9%, under the 2% target, so the calibrated threshold for Haiku is **0.0**. At 0.95 it would have dropped 20 correct answers. Production runs at 0.0; local development on qwen keeps 0.95.
 
 ## Engineering practices
 

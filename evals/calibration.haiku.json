@@ -1,0 +1,45 @@
+{
+  "set": "calib",
+  "model": "anthropic:claude-haiku-5-5",
+  "target_wrong_rate": 0.02,
+  "threshold": 0.0,
+  "folds": [
+    {
+      "choose_on": "A",
+      "threshold": 0.0,
+      "on_A": {
+        "threshold": 0.0,
+        "answered": 55,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.9016
+      },
+      "held_out_B": {
+        "threshold": 0.0,
+        "answered": 58,
+        "wrong": 1,
+        "wrong_rate": 0.0172,
+        "coverage": 0.9508
+      }
+    },
+    {
+      "choose_on": "B",
+      "threshold": 0.0,
+      "on_B": {
+        "threshold": 0.0,
+        "answered": 58,
+        "wrong": 1,
+        "wrong_rate": 0.0172,
+        "coverage": 0.9508
+      },
+      "held_out_A": {
+        "threshold": 0.0,
+        "answered": 55,
+        "wrong": 0,
+        "wrong_rate": 0.0,
+        "coverage": 0.9016
+      }
+    }
+  ],
+  "date": "20261217T044034Z"
+}

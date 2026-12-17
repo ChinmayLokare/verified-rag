@@ -70,6 +70,7 @@ resource "aws_lambda_function" "api" {
       LLM_OUTPUT_USD_PER_MTOK = tostring(var.llm_output_usd_per_mtok)
       AGENT_TIMEOUT_S         = "120"
       AGENT_MAX_COST_USD      = tostring(var.agent_max_cost_usd)
+      AGENT_MIN_CONFIDENCE    = tostring(var.agent_min_confidence)
       API_DAILY_USD           = tostring(var.api_daily_usd)
       API_USER_DAILY_USD      = tostring(var.api_user_daily_usd)
       API_ASKS_PER_DAY        = tostring(var.api_asks_per_day)
