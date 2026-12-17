@@ -7,6 +7,10 @@
 
 **An agentic RAG system that refuses to guess.** It answers questions over SEC filings (10-K, 10-Q): exact figures from structured XBRL data, and "why" questions from the filing text. Every number is traced to its source filing, and every claim is checked by code against the passage it cites, before it is returned. If the system can't verify an answer, it refuses and shows the evidence it found.
 
+**Live demo:** [chinmaylokare.github.io/verified-rag](https://chinmaylokare.github.io/verified-rag/). Sign-in is invite-only; ask me for an account.
+
+> **The first question after a quiet period is slow (about two minutes).** The API runs on AWS Lambda, which scales to zero to stay inside a $10-a-month budget. A fresh instance has to load three local models (embeddings, reranker, prompt-injection classifier) before it answers. After that, answers take a few seconds while the instance stays warm. The deployed answer model is Claude Haiku; the results below are from the free local model and haven't been re-run on Haiku yet.
+
 A real run on a free local model:
 
 ```text
@@ -108,7 +112,7 @@ Python 3.12 · LangGraph · LangChain · Ollama (local) / Claude Haiku (producti
 | ✅ | **M3** Text path | 10-K text → sections → chunks; hybrid search + reranker; text claims checked against their passages |
 | ✅ | **M4** Evals | FinanceBench, golden set, naive baseline, replay CI gate, red team |
 | ✅ | **M5** Calibration | Confidence score, threshold chosen on held-out data, pack metric rules |
-| ✅ | **M6** Production | FastAPI + SSE, Cognito auth, spend caps, injection classifier, MCP server, React UI, Lambda via Terraform (built and tested locally; deploy pending) |
+| ✅ | **M6** Production | FastAPI + SSE, Cognito auth, spend caps, injection classifier, MCP server, React UI, Lambda via Terraform, deployed |
 
 ## Quickstart
 

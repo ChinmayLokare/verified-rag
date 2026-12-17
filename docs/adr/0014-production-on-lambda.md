@@ -84,7 +84,7 @@ M6 puts the system online (design.md 8.1, 8.7, 10, 12, 13). The constraints are 
 ## Consequences
 
 - **Cost** is bounded in code (the global daily cap), in the Anthropic console (a monthly limit, set by hand), and in AWS (Budgets plus reserved concurrency). The expected monthly total is a few dollars of model spend plus about $0.15 of ECR storage.
-- **Cold starts:** the image is large and the first request loads the models, so expect several seconds; accepted in ADR-7. Search on a busy local CPU was slow, so latency on Lambda should be measured after deployment.
+- **Cold starts, measured after deployment:** the first question on a fresh instance took 100 s and 165 s (loading the three models from the image; 2.2 GB of memory). A warm question took 2.3 s (2 Claude calls, $0.00088), and a citation click 18 ms. A scheduled warm-up ping with model preloading would fix it for free, but the owner chose to accept the cold start and note it in the README.
 - **The classifier is one layer, not the defence.** It misses polite or role-tagged injections. Read-only tools, untrusted-content labelling and the verifier still apply, so an injected claim needs evidence in the facts table to pass.
 - **Recalibration is required for the production model.** Switching to Haiku changes the model, so the eval suite and `evals.harness.calibrate` must run on it (a paid run) before its numbers go in the README.
 - **State:** Terraform state is local (gitignored). Losing it means importing resources, which is acceptable for one maintainer. An S3 backend is a small change if that changes.

@@ -299,6 +299,13 @@ Each one was caught by a check before it could break production:
 - **`neon init` rewrote `.env`:** it replaced the local `DATABASE_URL` with Neon's, which would have pointed local tests at production. **Fix:** restored the local URL and kept Neon's under `NEON_*` names.
 - **Result:** the API answered `/health` (cold start 15.2 s, warm 0.17 s) and refused requests without a valid token (401).
 
+### Problem 9: The first question after a quiet period takes about two minutes 🥶
+- **Symptom:** in the deployed web app, the first question showed "working..." for over a minute and a half. The logs showed two questions taking 165 s and 100 s, then the same question taking **2.3 s** a few minutes later.
+- **Cause:** a fresh Lambda instance loads three models (embeddings, reranker and the 739 MB injection classifier) from the container image before it can answer; memory rose to 2.2 GB. The answer itself (2 Claude Haiku calls, $0.00088) is fast.
+- **How it was found:** a hypothesis (cold model loading) tested by asking again while the instance was warm, then reading the timing from the request logs, not guessed.
+- **Options:** a free scheduled warm-up ping that also loads the models, or paid provisioned concurrency (breaks the $10 budget).
+- **Decision:** accepted as is; the README warns visitors that the first question can take about two minutes. **Lesson:** scale-to-zero trades cold starts for cost; measure the cold path, then decide on purpose.
+
 ---
 
 ## 🗂️ What M6 added
