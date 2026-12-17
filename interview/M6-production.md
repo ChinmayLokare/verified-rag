@@ -291,6 +291,14 @@ flowchart LR
 - **Fix, second try:** migration `0007_reader_set_option.sql` checks the `SET` privilege itself and grants `WITH SET TRUE`. Tested first inside a rolled-back transaction on Neon: after the grant, `SET LOCAL ROLE vrag_reader` and a query on `v_facts` worked.
 - **Result:** the check prints `true` on Neon; locally (superuser) the migration does nothing. **Lesson:** local superusers hide permission bugs, and a fix for one isn't done until it's checked on the real target.
 
+### Problem 8: Four surprises on deploy day (2026-12-16) 🚀
+Each one was caught by a check before it could break production:
+- **Root keys:** the AWS keys provided were the account's *root* keys. **Fix:** used them once to create an IAM user, `vrag-deployer`, and deployed with its keys; the root keys get deleted. **Lesson:** never run day-to-day work as root.
+- **Concurrency quota:** the account allows 10 concurrent Lambdas, and AWS keeps 10 unreserved, so reserving 3 would fail. **Fix:** deployed unreserved (`reserved_concurrency = null`); the daily spend caps in code still bound cost.
+- **Dump format:** `pg_dump` 17.6 writes a `\restrict` line the older Windows `psql` rejects. The load ran as one transaction, so it failed cleanly with nothing half-loaded. **Fix:** load with the container's matching `psql`.
+- **`neon init` rewrote `.env`:** it replaced the local `DATABASE_URL` with Neon's, which would have pointed local tests at production. **Fix:** restored the local URL and kept Neon's under `NEON_*` names.
+- **Result:** the API answered `/health` (cold start 15.2 s, warm 0.17 s) and refused requests without a valid token (401).
+
 ---
 
 ## 🗂️ What M6 added

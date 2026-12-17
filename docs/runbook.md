@@ -31,10 +31,16 @@ Each step ends with a check.
 - Migrations 0006 and 0007 grant the read-only role `vrag_reader` (with the `SET` option) to the user that ran the migrations. The API must connect as that same user: Neon's owner isn't a superuser, so it can only run `SET ROLE vrag_reader` because of that grant. Check: `psql "$NEON_URL" -tAc "select pg_has_role(current_user, 'vrag_reader', 'SET')"` prints `t`.
 - Copy the data from the local database instead of re-ingesting it, which would mean re-embedding 24k passages:
   ```sh
-  docker compose exec -T postgres pg_dump -U vrag -d vrag --data-only --exclude-table=requests --exclude-table=schema_migrations > data/dump.sql
-  psql "$NEON_URL" -f data/dump.sql
+  docker compose exec -T postgres pg_dump -U vrag -d vrag --data-only --no-owner --no-privileges --exclude-table=requests --exclude-table=schema_migrations > data/dump.sql
+  docker compose exec -T postgres psql "$NEON_DIRECT_URL" -1 -v ON_ERROR_STOP=1 -q < data/dump.sql
   ```
+- Load with the container's `psql`, not a host one: `pg_dump` 17.6+ writes a `\restrict` line that older `psql` versions reject. `-1` makes the load one transaction, so a failure leaves Neon empty instead of half-loaded. Use the direct (non-pooled) URL for migrations and the load.
+- If you link the project with `neon init`, it overwrites `DATABASE_URL` in `.env` with Neon's. Put the local one back and keep Neon's under `NEON_POOLED_URL` and `NEON_DIRECT_URL`.
 - Check: `DATABASE_URL=... python -m uv run vrag lookup NKE revenue --year 2024` prints the same fact as locally.
+
+**AWS credentials.** Deploy as an IAM user (for example `vrag-deployer`), never with root access keys. If the account only has root keys, use them once to create that user and its key, then delete the root keys (console, Security credentials).
+
+**Lambda concurrency quota.** New accounts often have a quota of 10 concurrent executions, and AWS keeps 10 unreserved, so `reserved_concurrency = 3` fails. Check `aws lambda get-account-settings`; if the limit is 10, set `reserved_concurrency = null` in `terraform.tfvars` (the daily spend caps in code still bound cost) or request a quota increase.
 
 **2. Infrastructure, first pass.** This creates ECR, Cognito, the SSM parameters, the alarms and the budget. There's no Lambda yet, because no image exists.
 
@@ -67,6 +73,8 @@ aws ecr get-login-password | docker login --username AWS --password-stdin ${REPO
 docker build --platform linux/amd64 -t $REPO:$TAG .
 docker push $REPO:$TAG
 ```
+
+Put `image_tag` in `terraform.tfvars` too, so a later plain `terraform apply` doesn't remove the Lambda.
 
 Check: `aws ecr describe-images --repository-name vrag-api` lists the tag. Scan-on-push results show under `imageScanFindingsSummary`.
 

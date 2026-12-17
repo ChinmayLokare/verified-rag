@@ -1,6 +1,6 @@
 # ADR-14: Production on Lambda, with auth, spend caps and an injection classifier
 
-**Status:** Accepted (M6). The resources are defined and planned (`terraform plan`: 22 resources). They are not deployed yet.
+**Status:** Accepted (M6). Deployed 2026-12-16: 22 resources in `us-east-1`, image `2026-12-16-1bc55d9`, database on Neon (Postgres 18). The API answers `/health` (cold start 15.2 s, warm 0.17 s) and returns 401 without a valid token.
 
 ## Context
 
@@ -10,7 +10,7 @@ M6 puts the system online (design.md 8.1, 8.7, 10, 12, 13). The constraints are 
 
 **One container image on AWS Lambda behind a Function URL.**
 - **How it runs:** FastAPI runs under uvicorn, behind the AWS Lambda Web Adapter (1.1.0) in `response_stream` mode, so `/v1/ask/stream` streams progress as server-sent events.
-- **Scale and cost:** Lambda scales to zero and stays inside the free tier at demo traffic. Reserved concurrency (3) caps both cost and abuse.
+- **Scale and cost:** Lambda scales to zero and stays inside the free tier at demo traffic. Reserved concurrency (3) was meant to cap cost and abuse, but this account's concurrency quota is 10 and AWS keeps 10 unreserved, so it is deployed unreserved. The daily spend caps in code still bound cost; reserving again needs a quota increase.
 - **Models in the image:** the embedding, reranker and injection models are baked in (1.39 GB). At runtime nothing is downloaded (`HF_HUB_OFFLINE=1`), and the filesystem is read-only apart from `/tmp`. The image was tested that way locally.
 
 **Answer model: Claude Haiku 5.5 in production; `qwen2.5:3b` stays the development default.**
